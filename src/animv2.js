@@ -179,7 +179,8 @@ export class LocomotionV2 {
     this.calib = {};
     for (const [n, m] of Object.entries(this.meta)) {
       if (!(m.speed > 0.05) || n.startsWith('turn_') || n.startsWith('cturn_')) continue;
-      const ang = ((A_[n].getClip().userData?.ang || 0) * Math.PI) / 180;
+      const angD0 = A_[n].getClip().userData?.ang || 0;
+      const ang = (angD0 * Math.PI) / 180;
       // klibin ilerleme yönü (askerin yerel uzayında; ileri -Z, +90 = sol)
       const dir = new THREE.Vector3(-Math.sin(ang), 0, -Math.cos(ang));
       for (const [k, a] of Object.entries(A_)) a.setEffectiveWeight(k === n ? 1 : 0);
@@ -218,6 +219,9 @@ export class LocomotionV2 {
       }
       // yön düzeltme verisi (soldier.js lowerBodyWarp): kaydın kalça/göğüs yan duruşu
       m.hipYaw = ny ? hy / ny : 0; m.chestYaw = ny ? cy / ny : 0;
+      // geri yönlü kliplerde oyun içi gövde/bacak düzeltmesi yok (göğüs içe aktarmada karelenir); bacak IK'sı
+      // geri adımlarda salınımı bozuyordu
+      if (Math.abs(angD0) > 100) { m.hipYaw = 0; m.chestYaw = 0; }
       // adım uzatma: oyunun yürüyüş hızında (1,5 m/sn) doğal tempo ~1 çevrim/sn (saniyede ~2 adım).
       // Adımı 1,45 m'den kısa yürüyüş kayıtları (ActorCore temkinli yürüyüş 1,08 m) en çok %30 uzatılır (daha fazlasında bacak uçta yetişemiyor, ayak kayıyordu).
       m.k = n.startsWith('walk_') || n === 'Walk' ? Math.min(1.3, Math.max(1, 1.45 / m.stride)) : 1;

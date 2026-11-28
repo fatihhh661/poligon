@@ -112,7 +112,8 @@
           "file": "walk backward.fbx",
           "t0": 0,
           "t1": 0.983,
-          "loopErr": 0.3227
+          "loopErr": 0.3227,
+          "square": -27.6
         },
         "idle_aim": {
           "dur": 2.1,
@@ -318,7 +319,8 @@
           "file": "walk backward left.fbx",
           "t0": 0,
           "t1": 0.983,
-          "loopErr": 0.4011
+          "loopErr": 0.4011,
+          "square": -50.8
         },
         "run_bl": {
           "dur": 0.5,
@@ -328,7 +330,8 @@
           "file": "run backward left.fbx",
           "t0": 0,
           "t1": 0.5,
-          "loopErr": 0.2743
+          "loopErr": 0.2743,
+          "square": -27.4
         },
         "sprint_bl": {
           "dur": 0.4833,
@@ -338,7 +341,8 @@
           "file": "sprint backward left.fbx",
           "t0": 0,
           "t1": 0.483,
-          "loopErr": 0.4305
+          "loopErr": 0.4305,
+          "square": -18.6
         },
         "cwalk_bl": {
           "dur": 0.9833,
@@ -359,7 +363,8 @@
           "file": "walk backward.fbx",
           "t0": 0,
           "t1": 0.983,
-          "loopErr": 0.3227
+          "loopErr": 0.3227,
+          "square": -27.6
         },
         "run_b": {
           "dur": 0.5,
@@ -369,7 +374,8 @@
           "file": "run backward.fbx",
           "t0": 0,
           "t1": 0.5,
-          "loopErr": 0.2909
+          "loopErr": 0.2909,
+          "square": -25.5
         },
         "sprint_b": {
           "dur": 0.4833,
@@ -379,7 +385,8 @@
           "file": "sprint backward.fbx",
           "t0": 0,
           "t1": 0.483,
-          "loopErr": 0.4318
+          "loopErr": 0.4318,
+          "square": -4.4
         },
         "cwalk_b": {
           "dur": 0.9833,
@@ -400,7 +407,8 @@
           "file": "walk backward right.fbx",
           "t0": 0,
           "t1": 0.983,
-          "loopErr": 0.3243
+          "loopErr": 0.3243,
+          "square": -10
         },
         "run_br": {
           "dur": 0.4833,
@@ -410,7 +418,8 @@
           "file": "run backward right.fbx",
           "t0": 0,
           "t1": 0.483,
-          "loopErr": 0.3072
+          "loopErr": 0.3072,
+          "square": 0.2
         },
         "sprint_br": {
           "dur": 0.5,
@@ -420,7 +429,8 @@
           "file": "sprint backward right.fbx",
           "t0": 0,
           "t1": 0.5,
-          "loopErr": 0.1553
+          "loopErr": 0.1553,
+          "square": 15.1
         },
         "cwalk_br": {
           "dur": 0.9833,

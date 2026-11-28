@@ -1603,8 +1603,15 @@ export class Rig {
     const rest = P.chest - P.hip;
     if (Math.abs(rest) > 1e-4) for (const n of ['Spine', 'Spine1', 'Spine2']) if (B(n)) rotWorld(B(n), up, -rest / 3);
     g.updateMatrixWorld(true);
-    // 3) bacaklar: yürüme yönü (dünya); locoAng +90 = sol
-    const fwd = V(0, 0, -1).applyAxisAngle(up, P.ang).transformDirection(g.matrixWorld).setY(0).normalize();
+    // 3) bacaklar: düzeltme yoksa (geri yürüyüş: açı 0, uzatma yok) bacaklara hiç dokunulmaz; aksi halde IK
+    //    dizleri kendi kutup yönüne zorluyor, geri adımlar bozuluyordu
+    if (Math.abs(P.hip) < 0.01 && Math.abs(P.k - 1) < 0.01) {
+      (C.post ||= new THREE.Quaternion()).copy(hips.quaternion);
+      this._warp = { kalca: 0, gogus: +((P.chest * 180) / Math.PI).toFixed(1), adimUzatma: 1 };
+      return;
+    }
+    // yürüme yönü (dünya); locoAng +90 = sol
+    const fwd =V(0, 0, -1).applyAxisAngle(up, P.ang).transformDirection(g.matrixWorld).setY(0).normalize();
     for (const side of ['Left', 'Right']) {
       const ul = B(side + 'UpLeg'), ll = B(side + 'Leg'), ft = B(side + 'Foot');
       if (!ul || !ll || !ft) continue;

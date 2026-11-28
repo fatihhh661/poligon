@@ -349,7 +349,8 @@ for (const sp of cfg.clips) {
     const cy = chestYaw(c, M.hierarchy);
     // karelenen: bekleme ve çömelik yürüyüş. Ayakta yürüyüş/koşuda yön oyunda düzeltilir (soldier.js lowerBodyWarp);
     // yerinde dönüş klipleri karelenmez
-    const sq = (sp.square ?? cfg.square) && !/turn_/.test(sp.key) && (sp.idle || /^cwalk_/.test(sp.key));
+    // geri yönlü kliplerde (|açı| > 100°) de: oyundaki bacak düzeltmesi geri yürüyüşü bozuyordu, orada uygulanmaz
+    const sq = (sp.square ?? cfg.square) && !/turn_/.test(sp.key) && (sp.idle || /^cwalk_/.test(sp.key) || Math.abs(sp.ang ?? 0) > 100);
     if (cy) console.log(`${sp.key.padEnd(10)} göğüs yönü ${((cy.yaw * 180) / Math.PI).toFixed(1)}°${sq ? ' → karelendi' : ''}`);
     if (sq && cy) c.src.square = squareChest(c, M.hierarchy);
   }
