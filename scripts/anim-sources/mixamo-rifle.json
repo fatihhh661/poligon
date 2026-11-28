@@ -2,6 +2,8 @@
   "id": "mixamo-rifle",
   "activate": true,
   "profile": "mixamo",
+  "align": "travel",
+  "square": true,
   "srcFps": 60,
   "fps": 60,
   "torso": 0.3,

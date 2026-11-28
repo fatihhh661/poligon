@@ -42,6 +42,7 @@ export class LocomotionV2 {
       const c = a.getClip(), u = c.userData || {};
       this.meta[n] = { dur: c.duration, ph0: u.ph0 || 0, stride: u.stride || 0, speed: u.speed || 0 };
     }
+    this.calibrateStrides();
     this.w = {};
     for (const n in A_) this.w[n] = n === 'Idle' ? 1 : 0;
     this.phase = 0;
@@ -154,6 +155,60 @@ export class LocomotionV2 {
     }
     r.mixer.update(0);
     this.dbg = { hiz: +sp.toFixed(2), yon: Math.round(s.locoAng || 0), faz: +this.phase.toFixed(2), cevrim: +cycEff.toFixed(2), donus: +this.turnW.toFixed(2), nisan: +this.aimW.toFixed(2) };
+  }
+
+  /**
+   * Adım boyu kalibrasyonu (ayak kaymasını önler). Kayıtlardaki adım boyu kaynak oyuncunun ölçüsünde ve
+   * kök ilerlemesinden hesaplanır; askere aktarılınca bacak boyu ve diz/kalça açıları farklı olduğundan
+   * basan ayağın kalçaya göre geri süpürme hızı kaynaktakiyle aynı değildir (ölçüm: yürüyüşte basan ayak
+   * 0,35 m/sn öne kayıyordu). Burada her hareket klibi askerin kendi iskeletinde örneklenir, yere basan
+   * ayağın ilerleme yönündeki ortalama geri hızı ölçülür ve adım boyu = bu hız × klip süresi olarak alınır.
+   * Böylece oynatma hızı = oyun hızı / adım boyu olduğunda basan ayak yerde sabit kalır.
+   */
+  calibrateStrides() {
+    const r = this.rig, A_ = r.actions, root = r.root, g = r.group;
+    const LF = r.B('LeftFoot'), RF = r.B('RightFoot');
+    if (!LF || !RF) return;
+    const saved = {};
+    for (const [n, a] of Object.entries(A_)) saved[n] = { w: a.getEffectiveWeight(), t: a.time };
+    const prevPos = root.position.clone(), prevRot = root.rotation.clone();
+    const gInv = new THREE.Matrix4();
+    const V = () => new THREE.Vector3();
+    this.calib = {};
+    for (const [n, m] of Object.entries(this.meta)) {
+      if (!(m.speed > 0.05) || n.startsWith('turn_') || n.startsWith('cturn_')) continue;
+      const ang = ((A_[n].getClip().userData?.ang || 0) * Math.PI) / 180;
+      // klibin ilerleme yönü (askerin yerel uzayında; ileri -Z, +90 = sol)
+      const dir = new THREE.Vector3(-Math.sin(ang), 0, -Math.cos(ang));
+      for (const [k, a] of Object.entries(A_)) a.setEffectiveWeight(k === n ? 1 : 0);
+      const S = 48, pts = [];
+      for (let i = 0; i <= S; i++) {
+        A_[n].time = (i / S) * m.dur;
+        r.mixer.update(0);
+        root.position.set(0, 0, 0); root.rotation.set(0, 0, 0);
+        g.updateMatrixWorld(true);
+        gInv.copy(g.matrixWorld).invert();
+        pts.push([V().setFromMatrixPosition(LF.matrixWorld).applyMatrix4(gInv), V().setFromMatrixPosition(RF.matrixWorld).applyMatrix4(gInv)]);
+      }
+      let sum = 0, cnt = 0;
+      for (const side of [0, 1]) {
+        const mn = Math.min(...pts.map((p) => p[side].y));
+        for (let i = 1; i <= S; i++) {
+          const a = pts[i - 1][side], b = pts[i][side];
+          if (a.y > mn + 0.017 || b.y > mn + 0.017) continue; // yalnızca tam basış (topuk/parmak yuvarlanması hariç)
+          // basan ayak geriye (ilerlemenin tersine) gider; hız kalçaya göre, klip süresi ölçeğinde
+          sum += -b.clone().sub(a).dot(dir) / (m.dur / S); cnt++;
+        }
+      }
+      const vFoot = cnt >= 4 ? sum / cnt : 0;
+      if (vFoot > 0.2 && vFoot < 3 * m.speed + 2) {
+        this.calib[n] = { kaynakAdim: +m.stride.toFixed(3), askerAdim: +(vFoot * m.dur).toFixed(3) };
+        m.stride = vFoot * m.dur;
+      }
+    }
+    for (const [k, a] of Object.entries(A_)) { a.setEffectiveWeight(saved[k].w); a.time = saved[k].t; }
+    root.position.copy(prevPos); root.rotation.copy(prevRot);
+    r.mixer.update(0);
   }
 
   /** En ağır 6 klip (teşhis için) */

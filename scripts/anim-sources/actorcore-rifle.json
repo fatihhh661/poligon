@@ -4,6 +4,8 @@
   "base": "mixamo-rifle",
   "encrypt": true,
   "profile": "cc",
+  "align": "travel",
+  "square": true,
   "dir": "../../indir/actorcore-rifle",
   "srcFps": 60,
   "fps": 60,

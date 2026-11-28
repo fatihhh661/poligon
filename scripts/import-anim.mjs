@@ -170,9 +170,16 @@ function buildClip(M, sp, outFps) {
   const fw = new THREE.Vector3();
   for (let i = a; i <= a + L; i++) fw.add(M.fwd.clone().applyQuaternion(Q(hipName, i)).setY(0).normalize());
   // hareket yönüne hizalama: ileri yürüyüşte kalça yönü, diğerlerinde de kalça yönü (klip açısı ayrıca kayıtlı)
-  const yaw0 = Math.atan2(fw.x, fw.z);
-  const rotInv = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -yaw0);
   const D = P(a + L).sub(P(a)).setY(0);
+  // İlerleme yönüne hizalama (sp.align === 'travel'): tüfek taşıma kayıtlarında kalça ilerleme yönüne göre
+  // dönük (gövde yan duruşta). Kalça yönüne hizalanınca oyunda gövde düz giderken bacaklar çapraz adım
+  // atıyor, ayaklar yana kayıyordu. Bu seçenekle kök ilerlemesi (kaydın gerçek yürüyüş yönü) klip açısına
+  // oturtulur; gövdenin kayıttaki yan duruşu olduğu gibi kalır.
+  const yawHip = Math.atan2(fw.x, fw.z);
+  const yawTravel = D.length() > 0.05 ? Math.atan2(D.x, D.z) - ((sp.ang ?? 0) * Math.PI) / 180 : yawHip;
+  const yaw0 = sp.align === 'travel' && !sp.idle ? yawTravel : yawHip;
+  if (!sp.idle) console.log(`${sp.key.padEnd(10)} kalça yönü ile ilerleme yönü farkı ${(((yawHip - yawTravel) * 180) / Math.PI).toFixed(1)}°${sp.align === 'travel' ? ' (ilerleme yönüne hizalandı)' : ''}`);
+  const rotInv = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -yaw0);
   const speed = sp.idle ? 0 : D.length() / (L / fps);
   const N = Math.max(2, Math.round((L / fps) * outFps));
   const clip = { dur: +(L / fps).toFixed(4), speed: +speed.toFixed(3), ang: sp.ang ?? 0, q: {}, hp: [], idleClip: !!sp.idle };
@@ -236,10 +243,16 @@ function uprightFix(clip, hierarchy) {
     }
     return { q, p };
   };
+  // gövdenin kendi yan ekseni: kalçanın ortalama baktığı yön (klip ilerleme yönüne hizalıysa gövde ona
+  // göre dönük olabilir; yan eğim ilerleme yönüne değil gövdeye göre ölçülür, öne eğilme karışmaz)
+  const hf = new THREE.Vector3();
+  for (let f = 0; f < N; f++) hf.add(new THREE.Vector3(0, 0, 1).applyQuaternion(new THREE.Quaternion().fromArray(clip.q[H[iHip].n], f * 4)).setY(0).normalize());
+  hf.normalize();
+  const lat = new THREE.Vector3(hf.z, 0, -hf.x); // ileri +Z iken +X
   let sx = 0, sy = 0;
-  for (let f = 0; f < N; f++) { const { p } = D(f); const v = p[iHead].clone().sub(p[iHip]); sx += v.x; sy += v.y; }
-  const th = Math.atan2(sx / N, sy / N); // + = baş +X yönünde
-  const Rw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), th); // +X'i +Y'ye döndürür → sapmayı geri alır
+  for (let f = 0; f < N; f++) { const { p } = D(f); const v = p[iHead].clone().sub(p[iHip]); sx += v.dot(lat); sy += v.y; }
+  const th = Math.atan2(sx / N, sy / N); // + = baş gövdenin +yan yönünde
+  const Rw = new THREE.Quaternion().setFromAxisAngle(hf, th); // gövde ileri ekseni etrafında: sapmayı geri alır
   const key = H[iSp].n, arr = clip.q[key];
   for (let f = 0; f < N; f++) {
     const { q } = D(f);
@@ -249,6 +262,43 @@ function uprightFix(clip, hierarchy) {
     for (let k = 0; k < 4; k++) arr[f * 4 + k] = +nq.toArray()[k].toFixed(5);
   }
   return +(th * 57.2958).toFixed(1);
+}
+
+/**
+ * Göğsü kareleme (sp.square): yürüyüş/koşu kayıtlarında (tüfek taşıma) göğüs ilerleme yönüne göre yan
+ * dönük; bacaklar hareket yönünü izlerken üst gövde çarpık görünüyordu. Göğsün (Spine2) klip boyunca
+ * ortalama yatay yönü ölçülür, fark dikey eksen etrafında omurgaya eşit paylaştırılarak geri alınır
+ * (bel, sırt, göğüs); kalça ve bacaklar kayıttaki gibi kalır. Kare kare gövde salınımı korunur.
+ */
+function chestYaw(clip, H, upto) {
+  const idx = Object.fromEntries(H.map((h, i) => [h.n, i]));
+  const iC = idx.mixamorigSpine2; if (iC == null) return null;
+  const chain = []; for (let i = iC; i >= 0; i = H[i].p) chain.unshift(i);
+  const N = clip.hp.length / 3; const f3 = new THREE.Vector3();
+  for (let f = 0; f < N; f++) {
+    let q = new THREE.Quaternion();
+    for (const i of chain) q = q.multiply(new THREE.Quaternion().fromArray(clip.q[H[i].n] || [0, 0, 0, 1], (clip.q[H[i].n] ? f : 0) * 4));
+    f3.add(new THREE.Vector3(0, 0, 1).applyQuaternion(q).setY(0).normalize());
+  }
+  return { yaw: Math.atan2(f3.x, f3.z), chain, idx };
+}
+function squareChest(clip, H) {
+  const c0 = chestYaw(clip, H); if (!c0) return 0;
+  const parts = ['mixamorigSpine', 'mixamorigSpine1', 'mixamorigSpine2'].filter((n) => c0.idx[n] != null && clip.q[n]);
+  const N = clip.hp.length / 3, up = new THREE.Vector3(0, 1, 0);
+  const step = -c0.yaw / parts.length;
+  const Rs = new THREE.Quaternion().setFromAxisAngle(up, step);
+  for (const bn of parts) {
+    const bi = c0.idx[bn]; const ch = []; for (let i = H[bi].p; i >= 0; i = H[i].p) ch.unshift(i);
+    const arr = clip.q[bn];
+    for (let f = 0; f < N; f++) {
+      let Dp = new THREE.Quaternion();
+      for (const i of ch) Dp = Dp.multiply(new THREE.Quaternion().fromArray(clip.q[H[i].n] || [0, 0, 0, 1], (clip.q[H[i].n] ? f : 0) * 4));
+      const nq = Dp.clone().invert().multiply(Rs).multiply(Dp).multiply(new THREE.Quaternion().fromArray(arr, f * 4)).normalize();
+      for (let k = 0; k < 4; k++) arr[f * 4 + k] = +nq.toArray()[k].toFixed(5);
+    }
+  }
+  return +((c0.yaw * 180) / Math.PI).toFixed(1);
 }
 
 /** Adım fazı: sol ayağın en alçakta olduğu an (yere basış) ve en alçak ayak yüksekliği */
@@ -293,8 +343,14 @@ for (const sp of cfg.clips) {
   if (!fs.existsSync(file)) { console.error('EKSİK DOSYA:', file); process.exit(2); }
   const M = (cache[file] ||= await loadMotion(file, cfg));
   if (!out.hierarchy) out.hierarchy = M.hierarchy;
-  const c = buildClip(M, { ...sp, file }, outFps);
+  const c = buildClip(M, { ...sp, file, align: sp.align ?? cfg.align }, outFps);
   if (sp.upright) { c.src.upright = uprightFix(c, M.hierarchy); console.log(`${sp.key.padEnd(10)} dikleştirme: ortalama yan eğim ${c.src.upright}° giderildi`); }
+  {
+    const cy = chestYaw(c, M.hierarchy);
+    const sq = (sp.square ?? cfg.square) && !/turn_/.test(sp.key); // yerinde dönüş klipleri karelenmez
+    if (cy) console.log(`${sp.key.padEnd(10)} göğüs yönü ${((cy.yaw * 180) / Math.PI).toFixed(1)}°${sq ? ' → karelendi' : ''}`);
+    if (sq && cy) c.src.square = squareChest(c, M.hierarchy);
+  }
   out.clips[sp.key] = c;
   console.log(`${sp.key.padEnd(10)} ${c.src.file} ${c.src.t0}-${c.src.t1} sn  süre ${c.dur}  hız ${c.speed} m/sn  adım ${c.stride} m  döngü hatası ${c.src.loopErr}`);
 }

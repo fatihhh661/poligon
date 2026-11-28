@@ -847,7 +847,7 @@ export class Rig {
       ayak: this.feet ? { sol: this.feet.Left.mode, sag: this.feet.Right.mode } : null,
       gecersizKemik: bad, guncellemeMs: f(this._ms),
       deri: A.deri, sistem: this.v2 ? 'v2' : 'v1', test: this.testMode || null, duzeltici: this.corrOn ? this.corr.count : 0,
-      v2: this.v2 ? { ...this.v2.dbg, klipler: this.v2.top() } : null,
+      v2: this.v2 ? { ...this.v2.dbg, klipler: this.v2.top(), adimKalibrasyonu: this.v2.calib } : null,
       // şu an oynayan klipler: ağırlık, oynatma zamanı/hızı ve gerçek kaynak (ActorCore / Mixamo / CMU)
       aktif: this.v2 ? Object.entries(this.v2.w).filter(([, w]) => w > 0.01).sort((a, b) => b[1] - a[1]).map(([n, w]) => {
         const c = this.actions[n].getClip(), u = c.userData || {};
