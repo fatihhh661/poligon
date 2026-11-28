@@ -173,6 +173,7 @@ export class LocomotionV2 {
     const saved = {};
     for (const [n, a] of Object.entries(A_)) saved[n] = { w: a.getEffectiveWeight(), t: a.time };
     const prevPos = root.position.clone(), prevRot = root.rotation.clone();
+    const F0 = new THREE.Vector3(0, 0, -1); // askerin baktığı yön (yerel)
     const gInv = new THREE.Matrix4();
     const V = () => new THREE.Vector3();
     this.calib = {};
@@ -195,7 +196,9 @@ export class LocomotionV2 {
         // kalça (uyluk hattı) ve göğüs (omuz hattı) yönü: ilerleme yönüne göre açı, + = sola
         const P = (b) => V().setFromMatrixPosition(r.B(b).matrixWorld).applyMatrix4(gInv);
         const fwdOf = (a, b) => { const l = P(b).sub(P(a)); l.y = 0; return new THREE.Vector3(0, 1, 0).cross(l).normalize(); };
-        const ang = (v) => Math.atan2(dir.clone().cross(v).y, dir.dot(v));
+        // açı askerin BAKTIĞI yöne (ileri, -Z) göre: ilerleme yönüne göre ölçülünce geri/yana kliplerde
+        // gövde hareket yönüne çevriliyor, geri yürürken yüz arkaya dönüyordu
+        const ang = (v) => Math.atan2(F0.clone().cross(v).y, F0.dot(v));
         hy += ang(fwdOf('LeftUpLeg', 'RightUpLeg')); cy += ang(fwdOf('LeftArm', 'RightArm')); ny++;
       }
       let sum = 0, cnt = 0;
@@ -276,7 +279,9 @@ export class LocomotionV2 {
     }
     if (mw < 0.01) return null;
     const ang = (((s.locoAng || 0) % 360) * Math.PI) / 180;
-    return { mw, hip: hy, chest: cy, k: 1 + (k / mw - 1) * mw, ang };
+    // güvenlik: gövde hiçbir koşulda 45°'den fazla döndürülmez
+    const lim = Math.PI / 4, cl = (x) => Math.max(-lim, Math.min(lim, x));
+    return { mw, hip: cl(hy), chest: cl(cy), k: 1 + (k / mw - 1) * mw, ang };
   }
 
   /** En ağır 6 klip (teşhis için) */

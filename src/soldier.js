@@ -279,13 +279,16 @@ function retargetClips(tgtSrcModel, srcObj = null, srcClips = null, key = 'soldi
     const mixer = new THREE.AnimationMixer(S);
     const act = mixer.clipAction(clip);
     act.play();
-    const fps = 30, N = Math.max(2, Math.round(clip.duration * fps) + 1);
+    // anahtar kareler klibin tam başından tam sonuna eşit aralıkla yayılır. Eskiden i/30 ile örnekleniyor,
+    // süre 30'a tam bölünmeyince son kare sona yetişmiyordu (ör. 0,983 sn klipte son kare 0,967 sn);
+    // döngü modunda aradaki aralıkta ara değer ilk kareye doğru yanlış hesaplanıyor, kalça bir kare 45° sıçrıyordu.
+    const fps = 30, N = Math.max(2, Math.ceil(clip.duration * fps) + 1);
     const times = new Float32Array(N);
     const qv = {}; for (const n of tOrder) qv[n] = new Float32Array(N * 4);
     const pv = new Float32Array(N * 3);
     const q = new THREE.Quaternion(), pw = new THREE.Quaternion(), inv = new THREE.Quaternion();
     for (let i = 0; i < N; i++) {
-      const t = Math.min(clip.duration, i / fps);
+      const t = (i / (N - 1)) * clip.duration;
       times[i] = t;
       mixer.setTime(t);
       S.updateMatrixWorld(true);
@@ -1583,6 +1586,17 @@ export class Rig {
     const B = this.B, g = this.group, up = V(0, 1, 0);
     const hips = B('Hips');
     if (!hips) return;
+    // Tekrar uygulama koruması: klip döngüsünün son karesinde karıştırıcı kemikleri yenilemeyebiliyor;
+    // düzeltme önceki karenin zaten döndürülmüş pozuna ikinci kez eklenince gövde 45° sıçrıyordu.
+    // Düzeltme öncesi poz saklanır; giriş, önceki karenin çıkışıyla aynıysa önce saklanan poza dönülür.
+    const names = ['Hips', 'Spine', 'Spine1', 'Spine2', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightUpLeg', 'RightLeg', 'RightFoot'];
+    const C = (this._warpCache ||= { pre: {}, post: null });
+    if (C.post && hips.quaternion.angleTo(C.post) < 1e-6 && C.pre.Hips) {
+      for (const n of names) if (B(n) && C.pre[n]) B(n).quaternion.copy(C.pre[n]);
+      g.updateMatrixWorld(true);
+    } else {
+      for (const n of names) if (B(n)) (C.pre[n] ||= new THREE.Quaternion()).copy(B(n).quaternion);
+    }
     // 1) kalça
     if (Math.abs(P.hip) > 1e-4) rotWorld(hips, up, -P.hip);
     // 2) göğüs: kalça döndükten sonra göğsün yürüme yönüne göre açısı (chest - hip) → sıfır
@@ -1606,6 +1620,7 @@ export class Rig {
       ft.quaternion.copy(ft.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(fq));
       ft.updateMatrixWorld(true);
     }
+    (C.post ||= new THREE.Quaternion()).copy(hips.quaternion);
     this._warp = { kalca: +((P.hip * 180) / Math.PI).toFixed(1), gogus: +((P.chest * 180) / Math.PI).toFixed(1), adimUzatma: +P.k.toFixed(2) };
   }
   palmAxis(side) {
