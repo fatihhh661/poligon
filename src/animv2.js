@@ -221,7 +221,11 @@ export class LocomotionV2 {
       m.hipYaw = ny ? hy / ny : 0; m.chestYaw = ny ? cy / ny : 0;
       // geri yönlü kliplerde oyun içi gövde/bacak düzeltmesi yok (göğüs içe aktarmada karelenir); bacak IK'sı
       // geri adımlarda salınımı bozuyordu
-      if (Math.abs(angD0) > 100) { m.hipYaw = 0; m.chestYaw = 0; }
+      // yan yürüyüşte de (|açı| 60–120°): kayıtta gövde 50° yan duruşta; kalça öne çevrilince yana adımlar
+      // kalçaya göre çaprazlanıyor, bacaklar iç içe geçiyordu (sola yürüyüş). Göğüs içe aktarmada düz kalır.
+      if (Math.abs(angD0) > 120) { m.hipYaw = 0; m.chestYaw = 0; }
+      // yanda yalnızca kalça ve bacaklar kayıttaki gibi; göğsün kalan dönüklüğü omurgada düzeltilir (bacak IK yok)
+      else if (Math.abs(angD0) >= 60) m.hipYaw = 0;
       // adım uzatma: oyunun yürüyüş hızında (1,5 m/sn) doğal tempo ~1 çevrim/sn (saniyede ~2 adım).
       // Adımı 1,45 m'den kısa yürüyüş kayıtları (ActorCore temkinli yürüyüş 1,08 m) en çok %30 uzatılır (daha fazlasında bacak uçta yetişemiyor, ayak kayıyordu).
       m.k = n.startsWith('walk_') || n === 'Walk' ? Math.min(1.3, Math.max(1, 1.45 / m.stride)) : 1;
@@ -232,33 +236,62 @@ export class LocomotionV2 {
     // basış aralığını kaçırıyor, ayak ~0,15 m/sn kayıyordu.
     const st0 = { stance: r.state.stance, ang: r.state.locoAng, w: this.w };
     r.state.stance = 'ayakta';
-    for (const [n, m] of Object.entries(this.meta)) {
-      if (!(m.k > 1.001) || !this.calib[n] || !r.lowerBodyWarp) continue;
-      const angD = A_[n].getClip().userData?.ang || 0, ang = (angD * Math.PI) / 180;
-      const dir = new THREE.Vector3(-Math.sin(ang), 0, -Math.cos(ang));
-      r.state.locoAng = angD;
-      this.w = {}; for (const k in A_) this.w[k] = k === n ? 1 : 0;
-      for (const [k, a] of Object.entries(A_)) a.setEffectiveWeight(k === n ? 1 : 0);
-      const S = 60, pts = [];
+    const sample = (n, m, warp) => {
+      const pts = [], S = 60;
       for (let i = 0; i <= S; i++) {
         A_[n].time = (i / S) * m.dur;
         r.mixer.update(0);
         root.position.set(0, 0, 0); root.rotation.set(0, 0, 0);
         g.updateMatrixWorld(true);
-        r.lowerBodyWarp(this.warpParams()); // v2 henüz rig'e bağlı değil: parametreler doğrudan
-        g.updateMatrixWorld(true);
+        if (warp) { r._warpCache = null; r.lowerBodyWarp(this.warpParams()); g.updateMatrixWorld(true); } // v2 henüz rig'e bağlı değil
         gInv.copy(g.matrixWorld).invert();
-        pts.push([V().setFromMatrixPosition(LF.matrixWorld).applyMatrix4(gInv), V().setFromMatrixPosition(RF.matrixWorld).applyMatrix4(gInv)]);
+        pts.push([V().setFromMatrixPosition(LF.matrixWorld).applyMatrix4(gInv), V().setFromMatrixPosition(RF.matrixWorld).applyMatrix4(gInv), V().setFromMatrixPosition(r.B('Hips').matrixWorld).applyMatrix4(gInv)]);
       }
-      let s2 = 0, c2 = 0;
-      for (const side of [0, 1]) {
-        const mn = Math.min(...pts.map((q) => q[side].y));
-        for (let i = 1; i <= S; i++) {
-          if (pts[i - 1][side].y > mn + 0.017 || pts[i][side].y > mn + 0.017) continue;
-          s2 += -pts[i][side].clone().sub(pts[i - 1][side]).dot(dir) / (m.dur / S); c2++;
+      return pts;
+    };
+    for (const [n, m] of Object.entries(this.meta)) {
+      if (!this.calib[n] || !r.lowerBodyWarp || !(m.k > 1.001 || Math.abs(m.hipYaw || 0) > 0.02)) continue;
+      const angD = A_[n].getClip().userData?.ang || 0, ang = (angD * Math.PI) / 180;
+      const dir = new THREE.Vector3(-Math.sin(ang), 0, -Math.cos(ang));
+      r.state.locoAng = angD;
+      this.w = {}; for (const k in A_) this.w[k] = k === n ? 1 : 0;
+      for (const [k, a] of Object.entries(A_)) a.setEffectiveWeight(k === n ? 1 : 0);
+      m.wsL = 1; m.wsR = 1;
+      // 1) Bacak çaprazlanması: düzeltme sonrası ayaklar birbirinin içinden geçiyorsa (sağ ayak solun
+      //    soluna geçiyor) bu klipte gövde düzeltmesi kapatılır. Sola yan yürüyüşte bacaklar iç içe giriyordu.
+      const raw = sample(n, m, false), wp = sample(n, m, true);
+      const gap = (P) => Math.min(...P.map((q) => q[1].x - q[0].x));
+      const g0 = gap(raw), g1 = gap(wp);
+      this.calib[n].ayakAraligiMin = { ham: +g0.toFixed(3), duzeltilmis: +g1.toFixed(3) };
+      if (g1 < 0.02 && g1 < g0 - 0.03) {
+        m.hipYaw = 0; m.chestYaw = 0; this.calib[n].duzeltmeKapali = 'bacaklar çaprazlanıyordu';
+        if (!(m.k > 1.001)) continue;
+      }
+      // 2) Ayak genişliği (yalnızca ileri yönlü klipler): her ayağın kalça merkezine yanal uzaklığı ayrı
+      //    ölçülür ve ~8,5 cm'ye çekilir. İleri yürüyüşte ayaklar arası en dar mesafe 30 cm ölçülmüştü
+      //    (geniş, sağ ayak dışarıdan basıyor).
+      if (Math.abs(angD) <= 45 && (n.startsWith('walk_') || n === 'Walk')) { // koşuya dokunulmaz
+        const P = this.calib[n].duzeltmeKapali ? raw : wp;
+        const offL = P.reduce((s, q) => s + q[0].x, 0) / P.length, offR = P.reduce((s, q) => s + q[1].x, 0) / P.length; // gövde eksenine (x=0) göre
+        const HW = 0.085;
+        m.wsL = Math.abs(offL) > HW ? Math.max(0.45, HW / Math.abs(offL)) : 1;
+        m.wsR = Math.abs(offR) > HW ? Math.max(0.45, HW / Math.abs(offR)) : 1;
+        Object.assign(this.calib[n], { ayakYanUzaklik: { sol: +offL.toFixed(3), sag: +offR.toFixed(3) }, genislikOlcek: { sol: +m.wsL.toFixed(2), sag: +m.wsR.toFixed(2) } });
+      }
+      // 3) Uzatılmış adımın gerçek boyu: oyundaki düzeltme fonksiyonunun kendisiyle ölçülür (tahmini
+      //    "adım × k" IK'nın ayak yüksekliği değişimi yüzünden basış aralığını kaçırıyor, ayak kayıyordu).
+      if (m.k > 1.001) {
+        const P = sample(n, m, true), S = P.length - 1;
+        let s2 = 0, c2 = 0;
+        for (const side of [0, 1]) {
+          const mn = Math.min(...P.map((q) => q[side].y));
+          for (let i = 1; i <= S; i++) {
+            if (P[i - 1][side].y > mn + 0.017 || P[i][side].y > mn + 0.017) continue;
+            s2 += -P[i][side].clone().sub(P[i - 1][side]).dot(dir) / (m.dur / S); c2++;
+          }
         }
+        if (c2 >= 4) { m.strideW = (s2 / c2) * m.dur; this.calib[n].uzatilmisAdim = +m.strideW.toFixed(3); }
       }
-      if (c2 >= 4) { m.strideW = (s2 / c2) * m.dur; this.calib[n].uzatilmisAdim = +m.strideW.toFixed(3); }
     }
     r.state.stance = st0.stance; r.state.locoAng = st0.ang; this.w = st0.w;
     for (const [k, a] of Object.entries(A_)) { a.setEffectiveWeight(saved[k].w); a.time = saved[k].t; }
@@ -273,19 +306,20 @@ export class LocomotionV2 {
   warpParams() {
     const r = this.rig, s = r.state;
     if (s.stance !== 'ayakta') return null;
-    let sum = 0, mw = 0, hy = 0, cy = 0, k = 0;
+    let sum = 0, mw = 0, hy = 0, cy = 0, k = 0, wl = 0, wr = 0;
     for (const n in this.w) sum += this.w[n];
     if (sum <= 0) return null;
     for (const [n, w0] of Object.entries(this.w)) {
       const m = this.meta[n], w = w0 / sum;
       if (!(w > 0) || !(m.speed > 0.05) || n.startsWith('cwalk_') || n.startsWith('turn_') || n.startsWith('cturn_')) continue;
-      mw += w; hy += w * (m.hipYaw || 0); cy += w * (m.chestYaw || 0); k += w * (m.k || 1);
+      mw += w; hy += w * (m.hipYaw || 0); cy += w * (m.chestYaw || 0); k += w * (m.k || 1); wl += w * (m.wsL || 1); wr += w * (m.wsR || 1);
     }
     if (mw < 0.01) return null;
     const ang = (((s.locoAng || 0) % 360) * Math.PI) / 180;
     // güvenlik: gövde hiçbir koşulda 45°'den fazla döndürülmez
     const lim = Math.PI / 4, cl = (x) => Math.max(-lim, Math.min(lim, x));
-    return { mw, hip: cl(hy), chest: cl(cy), k: 1 + (k / mw - 1) * mw, ang };
+    const fade = (x) => 1 + (x / mw - 1) * mw;
+    return { mw, hip: cl(hy), chest: cl(cy), k: fade(k), wsL: fade(wl), wsR: fade(wr), ang };
   }
 
   /** En ağır 6 klip (teşhis için) */

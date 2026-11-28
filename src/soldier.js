@@ -1605,7 +1605,7 @@ export class Rig {
     g.updateMatrixWorld(true);
     // 3) bacaklar: düzeltme yoksa (geri yürüyüş: açı 0, uzatma yok) bacaklara hiç dokunulmaz; aksi halde IK
     //    dizleri kendi kutup yönüne zorluyor, geri adımlar bozuluyordu
-    if (Math.abs(P.hip) < 0.01 && Math.abs(P.k - 1) < 0.01) {
+    if (Math.abs(P.hip) < 0.01 && Math.abs(P.k - 1) < 0.01 && Math.abs((P.wsL ?? 1) - 1) < 0.01 && Math.abs((P.wsR ?? 1) - 1) < 0.01) {
       (C.post ||= new THREE.Quaternion()).copy(hips.quaternion);
       this._warp = { kalca: 0, gogus: +((P.chest * 180) / Math.PI).toFixed(1), adimUzatma: 1 };
       return;
@@ -1622,6 +1622,13 @@ export class Rig {
       const par = fwd.clone().multiplyScalar(h.dot(fwd));
       h.addScaledVector(par, P.k - 1); // adım uzatma
       const T = H.clone().add(h); T.y += vy;
+      // ayak genişliği: gövde eksenine (kalça salınımından bağımsız) yanal uzaklık ölçeklenir; ileri yürüyüşte
+      // ayaklar fazla açıktı, sağ ayak dışarıdan basıyordu
+      const ws = side === 'Left' ? P.wsL ?? 1 : P.wsR ?? 1;
+      if (Math.abs(ws - 1) > 1e-3) {
+        const rt = fwd.clone().cross(up).normalize();
+        T.addScaledVector(rt, T.clone().sub(g.getWorldPosition(V())).dot(rt) * (ws - 1));
+      }
       const pole = wpos(ll).addScaledVector(fwd, 0.4);
       twoBoneIK(ul, ll, ft, T, pole);
       ft.quaternion.copy(ft.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(fq));

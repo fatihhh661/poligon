@@ -278,7 +278,8 @@
           "file": "walk left.fbx",
           "t0": 0,
           "t1": 1,
-          "loopErr": 0.3928
+          "loopErr": 0.3928,
+          "square": -17.1
         },
         "run_l": {
           "dur": 0.5,
@@ -288,7 +289,8 @@
           "file": "run left.fbx",
           "t0": 0,
           "t1": 0.5,
-          "loopErr": 0.5186
+          "loopErr": 0.5186,
+          "square": -45.2
         },
         "sprint_l": {
           "dur": 0.4833,
@@ -298,7 +300,8 @@
           "file": "sprint left.fbx",
           "t0": 0,
           "t1": 0.483,
-          "loopErr": 0.5842
+          "loopErr": 0.5842,
+          "square": -32.3
         },
         "cwalk_l": {
           "dur": 0.9833,
@@ -451,7 +454,8 @@
           "file": "walk right.fbx",
           "t0": 0,
           "t1": 0.983,
-          "loopErr": 0.4217
+          "loopErr": 0.4217,
+          "square": -24.9
         },
         "run_r": {
           "dur": 0.4833,
@@ -461,7 +465,8 @@
           "file": "run right.fbx",
           "t0": 0,
           "t1": 0.483,
-          "loopErr": 0.533
+          "loopErr": 0.533,
+          "square": -54
         },
         "sprint_r": {
           "dur": 0.4833,
@@ -471,7 +476,8 @@
           "file": "sprint right.fbx",
           "t0": 0,
           "t1": 0.483,
-          "loopErr": 0.6603
+          "loopErr": 0.6603,
+          "square": -29.4
         },
         "cwalk_r": {
           "dur": 0.9833,
