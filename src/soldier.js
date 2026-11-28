@@ -1151,9 +1151,14 @@ export class Rig {
       rotWorld(neck, back, lean * 0.12); // baş dik kalsın
     }
     const pitch = s.pitch || 0;
-    if (s.stance !== 'yuzustu') {
-      rotWorld(spine2, right, pitch * 0.45);
-      rotWorld(neck, right, pitch * 0.25);
+    if (s.stance !== 'yuzustu' && Math.abs(pitch) > 1e-4) {
+      // eğilme ekseni askerin kendi omuz hattı (yatay izdüşümü): gövde tüfek duruşunda ya da burulmayla
+      // yana dönükken grubun sağ ekseni etrafında eğmek gövdeyi yana yatırıyordu (çömelik nişanda ~5–7°).
+      g.updateMatrixWorld(true);
+      const sa = wpos(B('RightArm')).sub(wpos(B('LeftArm'))); sa.y = 0;
+      const pax = sa.lengthSq() > 1e-6 ? sa.normalize() : right;
+      rotWorld(spine2, pax, pitch * 0.45);
+      rotWorld(neck, pax, pitch * 0.25);
     }
     g.updateMatrixWorld(true);
     const W = this.weapon;
@@ -1265,7 +1270,9 @@ export class Rig {
       if (renv > 0) poleL = L(sLl.x - 0.5, sLl.y - 0.6, sLl.z + 0.1);
     }
     if (this.silah !== 'tabanca' && ab > 0.5 && renv < 0.3) {
-      rotWorld(neck, back, -0.12 * ab);
+      // baş nişana doğru hafif öne eğilir. Eskiden boyun ayrıca ~7° yana yatırılıyordu (yanak dipçikte);
+      // kaydın kendi baş eğimiyle toplanınca baş ~10° eğik, karakter yana meyilli görünüyordu
+      // (çömelik duruşta nişan hep açık olduğundan sürekli). Yana yatırma kaldırıldı.
       rotWorld(head, right, 0.12 * ab);
     }
     if (this.silah !== 'tabanca' && this.hand?.Right && this.hand?.Left) {

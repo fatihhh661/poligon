@@ -241,7 +241,10 @@ export class Engine {
       this.camera.position.lerp(want, o.blend < 1 ? 0.05 : 1);
       this.controls.target.lerp(o.center, 0.05);
       this.camera.lookAt(this.controls.target);
-    } else {
+    } else if (!this.gameCam) {
+      // Oyun modunda kamerayı oyun yönetir (play.js). Yörünge kontrolü her karede çalışınca kameranın
+      // hedefin altına inmesini engelliyor (maxPolarAngle) ve sönümlemeyle onu geri itiyordu: yukarı
+      // bakarken iki sistem çekişip kamera her karede zıplıyor, karakter titriyor görünüyordu.
       this.controls.update();
     }
     for (const f of this.onFrame) f(dt);

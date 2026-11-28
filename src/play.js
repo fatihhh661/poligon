@@ -48,6 +48,7 @@ export class PlayMode {
     ed.setMode('sec');
     ed.enabled = false;
     E.controls.enabled = false;
+    E.gameCam = true; // yörünge kontrolü oyun kamerasına karışmasın (engine.update)
     E.stopAutoOrbit();
     E.tween = null;
     ed.gizmo.visible = false;
@@ -122,6 +123,7 @@ export class PlayMode {
     E.camera.position.copy(this.saved.pos);
     E.controls.target.copy(this.saved.tgt);
     E.controls.enabled = true;
+    E.gameCam = false;
     E.controls.update();
     ed.gizmo.visible = true;
     ed.autoGroup.visible = true;
@@ -1459,22 +1461,11 @@ export class PlayMode {
     const adsFps = this.view === 'fps' && this.aimT > 0.55 && this.silah !== 'tabanca';
     if (adsFps && this.state === 'run') this.drawRedDot(g, W, H, k, Math.min(1, (this.aimT - 0.55) / 0.3));
     if (this.state === 'run' && !adsFps && Math.abs(this.freeYaw || 0) < 0.05) {
-      // nişangah ekran merkezinde sabit ve beyaz (kaymaz). Mermi askerin göz/namlu hattından gider:
-      // arada engel varsa merminin çarpacağı yerde ayrı küçük bir uyarı işareti çıkar.
+      // nişangah ekran merkezinde sabit ve beyaz (kaymaz). Mermi askerin göz/namlu hattından gider
+      // (arada engel varsa engele çarpar); kullanıcı isteğiyle çarpma noktasına ayrı uyarı işareti çizilmez.
       const cx = W / 2, cy = H / 2;
-      const xh = this.xh || { x: 0, y: 0 };
-      const bx = (xh.x * 0.5 + 0.5) * W, by = (-xh.y * 0.5 + 0.5) * H;
       g.shadowColor = 'rgba(0,0,0,0.8)';
       g.shadowBlur = 3 * k;
-      if (this.blocked && Math.hypot(bx - cx, by - cy) > 5 * k) {
-        const r = 6 * k;
-        g.strokeStyle = 'rgba(255,92,72,0.95)';
-        g.lineWidth = 2 * k;
-        g.beginPath(); g.arc(bx, by, r, 0, Math.PI * 2);
-        g.moveTo(bx - r * 0.6, by - r * 0.6); g.lineTo(bx + r * 0.6, by + r * 0.6);
-        g.moveTo(bx + r * 0.6, by - r * 0.6); g.lineTo(bx - r * 0.6, by + r * 0.6);
-        g.stroke();
-      }
       const gap = (this.aimT > 0.5 ? 4 : 9 + this.recoil * 10) * k, len = 9 * k;
       g.strokeStyle = 'rgba(255,255,255,0.92)';
       g.lineWidth = 2 * k;
