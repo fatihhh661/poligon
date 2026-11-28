@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clone as skClone } from 'three/addons/utils/SkeletonUtils.js';
 import { A } from './assets.js';
 import { LocomotionV2, CorrectiveBones, animSystemWanted } from './animv2.js';
+import { solveGrip, penetration } from './grip.js';
 import { characterMaterial } from './characterLook.js';
 
 // ----------------- yardımcılar -----------------
@@ -147,6 +148,15 @@ function camoMaterial(src) {
 // ----------------- asker iskelet kontrolcüsü -----------------
 const camoCache = new WeakMap();
 const FINGERS = ['Index', 'Middle', 'Ring', 'Pinky'];
+/** Geri tepme zarfı: s.recoil atışta 1'den 0'a iner (~0,17 sn). Ani yükseliş, sönümlü yay gibi dönüş. */
+function recoilCurve(rec) {
+  if (!(rec > 0.001)) return 0;
+  const u = 1 - Math.min(1, rec);
+  if (u < 0.14) { const t = u / 0.14; return t * (2 - t); }
+  const v = u - 0.14;
+  return Math.exp(-v * 3.6) * Math.cos(v * 3.4) * Math.min(1, rec * 5);
+}
+const GRIP_CACHE = new Map(); // silah/el/varyant -> çözülmüş kavrayış (oturum boyunca)
 
 /**
  * Silahlı asker. Her karede: animasyon (bekleme/yürüme/koşma) + duruş (ayakta/diz/yüzüstü)
@@ -1143,8 +1153,29 @@ export class Rig {
       rotWorld(spine, up, bl * 0.3); rotWorld(spine1, up, bl * 0.35); rotWorld(spine2, up, bl * 0.35);
       rotWorld(neck, up, -bl * 0.65); rotWorld(head, up, -bl * 0.35);
     }
+    // tüfekli atış duruşu (v2): kalça ve bacaklar düz kalır, göğüs sabit ~13° döner (sol omuz önde) — sol el el
+    // kundağına bununla (ve köprücük uzanmasıyla) yetişir; baş ileri bakar. Klibin kendi göğüs dönüklüğü ne
+    // olursa olsun hedef açıya getirilir (geri yürüyüşte toplanıp 37° olmasın). Koşuda ve şarjörde azalır.
+    if (this.v2 && this.silah !== 'tabanca' && this.weapon && (s.stance === 'ayakta' || s.stance === 'diz')) {
+      const k = (1 - 0.85 * (s.sprint || 0)) * (s.reload >= 0 ? 0.4 : 1);
+      g.updateMatrixWorld(true);
+      const sa = toL(wpos(B('RightArm'))).sub(toL(wpos(B('LeftArm')))); sa.y = 0;
+      const f = V(0, 1, 0).cross(sa).normalize();
+      const cur = Math.atan2(-f.x, -f.z);
+      const want = -0.22 * k + 0.8 * tw;
+      const d = Math.max(-0.6, Math.min(0.6, want - cur)) * Math.min(1, 0.15 + k);
+      rotWorld(spine, up, d * 0.2); rotWorld(spine1, up, d * 0.35); rotWorld(spine2, up, d * 0.45);
+      rotWorld(neck, up, -d * 0.6); rotWorld(head, up, -d * 0.4);
+    }
     // geri tepme: dipçik omza vurur, üst gövde bir an geri itilir
-    if (s.recoil > 0.01 && s.stance !== 'yuzustu') rotWorld(spine2, right, -s.recoil * 0.07);
+    const kick = recoilCurve(s.recoil);
+    if (this.silah !== 'tabanca' && s.stance !== 'yuzustu') {
+      // omuz geri tepmeyi emer: göğüs bir an geri ve sağa açılır, baş nişangahta kalır
+      if (kick) {
+        rotWorld(spine1, right, -kick * 0.018); rotWorld(spine2, right, -kick * 0.035); rotWorld(spine2, up, -kick * 0.03);
+        rotWorld(neck, right, kick * 0.03); rotWorld(head, right, kick * 0.022);
+      }
+    } else if (s.recoil > 0.01 && s.stance !== 'yuzustu') rotWorld(spine2, right, -s.recoil * 0.07);
     // yukarı/aşağı nişan: gövde ve baş eğilir
     // köşe açma: gövde ileri eksen etrafında yana yatar (en fazla ~18°)
     const lean = s.lean || 0;
@@ -1217,12 +1248,17 @@ export class Rig {
       //  hazır (yürürken): dipçik omuzda, namlu ~19° aşağı
       //  koşu: tüfek göğüs önünde çapraz, kabza sağ kalça önünde, namlu sol-aşağı-ileri
       const spr = (s.sprint || 0) * (1 - abW) * (1 - renv);
-      const pocket = V(sL.x - 0.07, hL.y - 0.12, sL.z - 0.06);
+      // dipçik omuz cebinde; v2'de gövde ekseninde biraz daha içeride ve geride (sol el yetişsin)
+      const pocket = this.v2 ? V(sL.x - 0.09, hL.y - 0.12, sL.z - 0.025) : V(sL.x - 0.07, hL.y - 0.12, sL.z - 0.06);
       const rxReady = lr(-0.5, -0.33, mv) + pitch * 0.3, ryReady = lr(0.13, 0.06, mv);
-      o.rotation.set(lr(rxReady, pitch * (1 - renv), abW) + rec * 0.11, lr(ryReady, 0, abW), 0);
+      // atış: namlu ~5° kalkar ve hafif sağa kayar, tüfek omza 3,5 cm itilir, sönümlü yayla yerine döner
+      if (s.recoil > (this._prevRec || 0) + 0.3) this._kickSide = (this._kickSide || 1) * -0.7 + 0.4;
+      this._prevRec = s.recoil || 0;
+      const kk = recoilCurve(s.recoil);
+      o.rotation.set(lr(rxReady, pitch * (1 - renv), abW) + kk * 0.085, lr(ryReady, 0, abW) - kk * 0.012 + kk * 0.01 * (this._kickSide || 0), kk * 0.025 * (this._kickSide || 0));
       const butt = pocket.clone().add(V(0.012, -0.03, 0.01)).lerp(pocket, abW);
-      if (s.stance === 'yuzustu') butt.set(sL.x - 0.08, Math.max(0.3, hL.y - 0.1), sL.z - 0.08);
-      butt.z += rec * 0.055; // dipçik omza geri vurur
+      if (s.stance === 'yuzustu') butt.set(sL.x - 0.13, Math.max(0.3, hL.y - 0.1), sL.z - 0.015); // sol el kundağa yetişsin
+      butt.z += recoilCurve(s.recoil) * 0.035; // dipçik omza geri vurur
       if (Math.abs(tw) > 1e-4 && s.stance !== 'yuzustu') butt.sub(sL).applyAxisAngle(V(0, 1, 0), tw).add(sL);
       o.rotation.y += s.stance !== 'yuzustu' ? tw : 0;
       const dir = V(0, 0, -1).applyEuler(o.rotation);
@@ -1247,7 +1283,7 @@ export class Rig {
         const Z = D.clone().negate(), X = U0.clone().cross(Z).normalize(), Y = Z.clone().cross(X);
         const qS = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z));
         // kabza: göğsün önünde, biraz sağda ve aşağıda (karın üstü)
-        const gT = cC.clone().addScaledVector(Rc, 0.05 + Math.sin(ph) * 0.015).addScaledVector(Uc, -0.2 + bob).addScaledVector(Fc, 0.25);
+        const gT = cC.clone().addScaledVector(Rc, -0.005 + Math.sin(ph) * 0.015).addScaledVector(Uc, -0.19 + bob).addScaledVector(Fc, 0.21);
         const pS = gT.sub(W.gripLocal.clone().applyQuaternion(qS));
         o.quaternion.slerp(qS, spr);
         o.position.lerp(pS, spr);
@@ -1318,13 +1354,15 @@ export class Rig {
       rotWorld(head, right, 0.12 * ab);
     }
     if (this.silah !== 'tabanca' && this.hand?.Right && this.hand?.Left) {
-      // tüfek tutuşu: eller silahın kendi uzayında tanımlı yerlere ve açılara oturur
-      // sağ el: kabzanın sağ yanında avuç, işaret parmağı üstte; kabza ekseni aşağı-geri ~37°
+      // tüfek tutuşu: eller silahın gerçek geometrisine göre çözülmüş kavrayışla oturur (grip.js)
+      // sağ el: tabanca kabzasını sarar; nişanda işaret parmağı tetikte, aksi halde korkuluk boyunca uzanır
       o.updateMatrixWorld(true);
-      const wd = (x, y, z) => V(x, y, z).transformDirection(o.matrixWorld);
-      this.gripHand('Right', o.localToWorld(W.gripLocal.clone()), wd(-0.08, -0.6, -0.8), wd(-1, 0, 0.1), poleR);
       const onTrigger = ab > 0.5 && renv < 0.1;
-      this.curl('Right', 0.95, { index: onTrigger ? 0.5 : 0.08, thumb: 0.95 });
+      // M4 kabza ölçüsü (silah uzayı, ölçekli): ön kayış y=-0,09'da z=0,091; eksen aşağı-geri. Orta parmak kökü
+      // kabzanın sağ ön kenarında; parmaklar ön kayışı dolanır, avuç sağ yandan kavrar
+      const rInit = { point: V(0.01, -0.092, 0.093), k: 1, fingers: V(-0.45, -0.45, -0.77), palm: V(-1, 0, 0.1) };
+      const gR_ = this.grip('Right', onTrigger ? 'tetik' : 'emniyet', rInit, onTrigger ? {} : { open: { Index: 0.12 } });
+      if (gR_) this.applyGrip('Right', gR_, poleR);
       if (u >= 0 && renv > 0.05) {
         // şarjör değiştirme: sol el kendi yolunu izler
         twoBoneIK(B('LeftArm'), B('LeftForeArm'), B('LeftHand'), gL, poleL);
@@ -1334,34 +1372,33 @@ export class Rig {
         else pointBone(B('LeftHand'), B('LeftHandMiddle1'), hl.clone().addScaledVector(fw, 0.04).addScaledVector(up, -0.02).addScaledVector(right, 0.07));
         this.curl('Left', renv > 0.3 ? 0.75 : 0.6);
       } else {
-        // sol el: el kundağının altında, avuç yukarı-içe, parmaklar sağ yanı sarar, başparmak solda ileri
-        // kolun yetiştiği en öndeki nokta (el kundağının ortasından şarjör yuvasının önüne)
-        const shL = wpos(B('LeftArm')), sc = W.sc || 1;
-        let cl = null;
-        for (let z = -0.2; z <= -0.06; z += 0.01) { cl = o.localToWorld(V(-0.02, -0.015, z).multiplyScalar(sc)); if (shL.distanceTo(cl) < this.armLen + 0.04) break; }
-        this.gripHand('Left', cl, wd(1, -0.35, 0), wd(0.35, 1, 0), poleL);
-        this.curl('Left', 0.85, { thumb: 0.25 });
+        // sol el: el kundağını alttan kavrar; kol yetişiyorsa önde, yetişmiyorsa şarjöre yakın noktada
+        const sc = W.sc || 1, shL = wpos(B('LeftArm'));
+        // el kundağı: alt yüz y=-0,006, yarıçap ~2,7 cm; avuç alttan, orta parmak kökü sağ alt kenarda
+        const lInit = (z) => ({ point: V(0.011, -0.006, z), k: 1, fingers: V(0.92, 0.12, -0.36), palm: V(0.1, 1, 0) });
+        let gl_ = this.grip('Left', 'ileri', lInit(-0.19));
+        // köprücük ~8 cm uzanabilir; yine de yetişmiyorsa şarjör yuvasının hemen önü
+        if (gl_ && ((s.sprint || 0) > 0.5 || s.stance === 'yuzustu' || shL.distanceTo(o.localToWorld(gl_.wrist.clone())) > this.armLen * 0.97 + 0.07)) gl_ = this.grip('Left', 'geri', lInit(-0.12));
+        if (gl_) this.applyGrip('Left', gl_, poleL);
       }
     } else if (this.silah === 'tabanca' && W.gripCenter && this.hand?.Right && this.hand?.Left) {
-      // Tabanca kavrayışı (iki el): sağ avuç kabzayı sağdan sarar, parmaklar kabzanın önünden dolanır;
-      // sol (destek) el soldan sağ elin parmaklarının üstünü kavrar, başparmaklar ileri. Eller kabzanın
-      // modelden çıkarılan ekseniyle hizalı olduğundan tabanca geri teperken eller onunla birlikte döner.
+      // Tabanca kavrayışı (iki el), geometriye göre çözülmüş (grip.js): sağ avuç kabzayı sağdan sarar, sol
+      // destek eli soldan sağ elin altını ve kabzayı kavrar. Geri tepmede eller tabancayla birlikte döner.
       o.updateMatrixWorld(true);
-      const wd = (v) => v.clone().transformDirection(o.matrixWorld);
       const ax = W.gripAxis, fwdP = V(0, 0, -1).addScaledVector(ax, -V(0, 0, -1).dot(ax)).normalize(); // kabzaya dik, ileri
       const hw = W.gripHalfW;
-      const cR = W.gripCenter.clone().addScaledVector(ax, -0.004);
-      this.gripHand('Right', o.localToWorld(cR), wd(fwdP.clone().addScaledVector(V(-1, 0, 0), 0.25)), wd(V(-1, 0, 0)), L(sL.x + 0.35, sL.y - 0.7, sL.z + 0.25));
       const onTrig = ab > 0.5 && renv < 0.1;
-      this.curl('Right', 0.97, { index: onTrig ? 0.55 : 0.12, thumb: 0.75 });
+      // orta parmak kökü kabzanın sağ ön kenarında; parmaklar ön kayışı dolanır
+      const rInit = { point: W.gripCenter.clone().addScaledVector(ax, 0.006).addScaledVector(fwdP, 0.018).add(V(hw, 0, 0)), k: 1, fingers: fwdP.clone().addScaledVector(V(-1, 0, 0), 0.55), palm: V(-1, 0, 0) };
+      const gR_ = this.grip('Right', onTrig ? 'tetik' : 'emniyet', rInit, onTrig ? {} : { open: { Index: 0.12 } });
+      if (gR_) this.applyGrip('Right', gR_, L(sL.x + 0.35, sL.y - 0.7, sL.z + 0.25));
       if (u >= 0 && renv > 0.05) {
         twoBoneIK(B('LeftArm'), B('LeftForeArm'), B('LeftHand'), gL, poleL);
         this.curl('Left', 0.7);
       } else {
-        // destek eli: kabzanın sol yanında, sağ elin biraz altında ve önünde; avuç sağa (kabzaya)
-        const cL = W.gripCenter.clone().addScaledVector(ax, 0.012).add(V(-hw * 0.4, 0, -0.008));
-        this.gripHand('Left', o.localToWorld(cL), wd(fwdP.clone().addScaledVector(V(1, 0, 0), 0.35).addScaledVector(ax, 0.2)), wd(V(1, 0, 0)), L(sLl.x - 0.45, sLl.y - 0.7, sLl.z + 0.2));
-        this.curl('Left', 0.92, { thumb: 0.2 });
+        const lInit = { point: W.gripCenter.clone().addScaledVector(ax, 0.012).add(V(-hw - 0.006, 0, -0.008)), fingers: fwdP.clone().addScaledVector(V(1, 0, 0), 0.35).addScaledVector(ax, 0.2), palm: V(1, 0, 0) };
+        const gl_ = this.grip('Left', 'destek', lInit, { curl: { Thumb: [10, 15, 15] } });
+        if (gl_) this.applyGrip('Left', gl_, L(sLl.x - 0.45, sLl.y - 0.7, sLl.z + 0.2));
       }
     } else {
       twoBoneIK(B('RightArm'), B('RightForeArm'), B('RightHand'), gR, poleR);
@@ -1611,7 +1648,60 @@ export class Rig {
     // avuç ortası: bilekten parmak köküne doğru yarı yol, avuç yüzeyine 2,5 cm
     const pc = H.Fl.clone().multiplyScalar(H.len * 0.5).addScaledVector(H.Pl, 0.026);
     const wrist = C.clone().sub(pc.applyQuaternion(Qw));
+    this.placeHand(side, wrist, Qw, pole);
+  }
+  /**
+   * Geometriye göre çözülmüş kavrayışı uygula (grip.js): el, silah uzayında saklanan konum/dönüşle oturur,
+   * parmaklar çözümdeki boğum dönüşlerini alır. Çözüm silah başına bir kez hesaplanır.
+   */
+  grip(side, variant, init, opt) {
+    const W = this.weapon, key = `${this.silah}:${side}:${variant}`;
+    let g = (this._grips ||= {})[key];
+    if (g === undefined) {
+      const cached = GRIP_CACHE.get(key);
+      if (cached) g = { ...cached, fingers: cached.names.map(([n, q]) => [this.B(n), q]) };
+      else {
+        const t0 = performance.now();
+        g = solveGrip(this, side, W, init, opt);
+        if (g) {
+          const names = g.fingers.map(([b, q]) => [b.name.replace('mixamorig', ''), q]);
+          GRIP_CACHE.set(key, { wrist: g.wrist, q: g.q, names, score: g.score });
+          g.ms = Math.round(performance.now() - t0);
+        }
+      }
+      this._grips[key] = g || null;
+    }
+    return g;
+  }
+  applyGrip(side, g, pole) {
+    const o = this.weapon.obj;
+    o.updateWorldMatrix(true, false);
+    const oq = o.getWorldQuaternion(new THREE.Quaternion());
+    this.placeHand(side, o.localToWorld(g.wrist.clone()), oq.multiply(g.q), pole);
+    for (const [b, q] of g.fingers) if (b) b.quaternion.copy(q);
+    this.B(side + 'Hand').updateWorldMatrix(false, true);
+  }
+  /** Bileği hedefe IK ile götür, ön kolu bileğe göre bur, el yönünü birebir uygula */
+  placeHand(side, wrist, Qw, pole) {
+    const H = this.hand[side], B = this.B;
     const arm = B(side + 'Arm'), fore = B(side + 'ForeArm'), hand = B(side + 'Hand');
+    // köprücük kemiği öne uzanır (insanda omuz kavisi): hedef kol boyundan uzaksa omuz eklemi hedefe doğru
+    // en çok 24° döner; ~8 cm ek erişim. Yetişmeyen el boşlukta yarı yolda kalıyordu.
+    const cl = B(side + 'Shoulder');
+    if (cl) {
+      cl.updateWorldMatrix(true, true);
+      const c = wpos(cl), a = wpos(arm), reach = (this.armLen || 0.46) * 0.97;
+      const d = a.distanceTo(wrist);
+      if (d > reach) {
+        const v0 = a.clone().sub(c), r = v0.length();
+        const axis = v0.clone().cross(wrist.clone().sub(c)).normalize();
+        const maxA = 24 * Math.PI / 180;
+        let ang = 0;
+        for (let k = 1; k <= 8; k++) { const t = (maxA * k) / 8; ang = t; if (c.clone().add(v0.clone().applyAxisAngle(axis, t)).distanceTo(wrist) <= reach) break; }
+        if (r > 0.02 && axis.lengthSq() > 0.5) rotWorld(cl, axis, ang);
+        cl.updateWorldMatrix(false, true);
+      }
+    }
     twoBoneIK(arm, fore, hand, wrist, pole);
     // ön kol burulması: elin istenen dönüşünün ön kol ekseni etrafındaki kısmının %65'i ön kola
     fore.updateWorldMatrix(true, true);
@@ -1759,6 +1849,8 @@ if (typeof window !== 'undefined') {
   window.__ppAnimDev = { get A() { return A; }, mocapSource, retargetClips, THREE };
   // geliştirici tanılaması (arayüz yok): geliştirici konsolunda (Ctrl+Shift+I) __ppAnimDiag()
   window.__ppAnimDiag = () => window.__pp?.play?.rig?.diag?.() ?? 'oyun modu açık değil';
+  // elin silaha girme ölçümü
+  window.__ppGrip = () => { const r = window.__pp?.play?.rig; return r?.weapon ? { sag: penetration(r, 'Right', r.weapon), sol: penetration(r, 'Left', r.weapon), cozum: Object.keys(r._grips || {}) } : null; };
 }
 
 export function buildSoldier(pose = 'ayakta', silah = 'tufek') {
@@ -1881,7 +1973,7 @@ function pistolModel() {
     if (!o.isMesh) return;
     box.setFromObject(o);
     const c = box.getCenter(V());
-    o.visible = c.y < midY && c.x > all.min.x + 0.07;
+    o.visible = c.y < midY && c.x > all.min.x + 0.07 && !/bullet/i.test(o.name); // modeldeki serbest fişek parçası kabzanın yanında havada duruyordu
     o.castShadow = true;
     o.userData.sharedGeo = true;
     if (o.visible) keep.union(box);
