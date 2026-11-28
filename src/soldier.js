@@ -988,6 +988,7 @@ export class Rig {
     const legsMode = !this.v2 && this.mocap && this.feet && (s.stance === 'ayakta' || s.stance === 'diz');
     if (legsMode) root.rotation.y = ((this.loco.theta || 0) * Math.PI) / 180;
     g.updateMatrixWorld(true);
+    if (this.v2 && s.stance === 'ayakta' && !this.testNoWarp) this.lowerBodyWarp();
     const L = (x, y, z) => g.localToWorld(V(x, y, z));
     const toL = (v) => g.worldToLocal(v.clone());
     const right = V(1, 0, 0).transformDirection(g.matrixWorld);
@@ -1564,6 +1565,48 @@ export class Rig {
     const pq = hand.parent.getWorldQuaternion(new THREE.Quaternion());
     hand.quaternion.copy(pq.invert().multiply(Qw));
     hand.updateMatrixWorld(true);
+  }
+  /**
+   * Yön düzeltme ve adım uzatma (ayakta yürüyüş/koşu, v2). Tüfek taşıma kayıtlarında kalça ve ayaklar
+   * yürüme yönüne göre ~35° yan duruşta; asker düz giderken kalça yana bakıyor, bir ayak içe basıyor gibi
+   * görünüyordu. Ayrıca yavaş temkinli yürüyüş kaydı oyun hızında 2,6 kat hızlı oynuyordu (saniyede ~2,9 adım).
+   *  1) Kalça yürüme yönüne çevrilir (alt gövde ve ayaklar onunla döner).
+   *  2) Göğsün kalan farkı omurgaya paylaştırılır (göğüs düz karşıya).
+   *  3) Bacak salınımı: ayak bileği hedefi kalça ekleminin etrafında geri döndürülür, böylece adımlar yine
+   *     yürüme yönünde kalır; ileri-geri bileşen k kat uzatılır (adım uzatma). İki kemik IK ile uygulanır,
+   *     ayak yönü korunur (artık ileri bakar). Adım hızı v2'de aynı k ile ayarlandığından basan ayak kaymaz.
+   * Yalnızca ayaktayken; çömelik yürüyüş ve bekleme kayıttaki gibi kalır.
+   */
+  lowerBodyWarp(P = this.v2?.warpParams?.()) {
+    this._warp = null;
+    if (!P) return;
+    const B = this.B, g = this.group, up = V(0, 1, 0);
+    const hips = B('Hips');
+    if (!hips) return;
+    // 1) kalça
+    if (Math.abs(P.hip) > 1e-4) rotWorld(hips, up, -P.hip);
+    // 2) göğüs: kalça döndükten sonra göğsün yürüme yönüne göre açısı (chest - hip) → sıfır
+    const rest = P.chest - P.hip;
+    if (Math.abs(rest) > 1e-4) for (const n of ['Spine', 'Spine1', 'Spine2']) if (B(n)) rotWorld(B(n), up, -rest / 3);
+    g.updateMatrixWorld(true);
+    // 3) bacaklar: yürüme yönü (dünya); locoAng +90 = sol
+    const fwd = V(0, 0, -1).applyAxisAngle(up, P.ang).transformDirection(g.matrixWorld).setY(0).normalize();
+    for (const side of ['Left', 'Right']) {
+      const ul = B(side + 'UpLeg'), ll = B(side + 'Leg'), ft = B(side + 'Foot');
+      if (!ul || !ll || !ft) continue;
+      const H = wpos(ul), A = wpos(ft);
+      const fq = ft.getWorldQuaternion(new THREE.Quaternion());
+      const h = A.clone().sub(H); const vy = h.y; h.y = 0;
+      h.applyAxisAngle(up, P.hip); // kalçayla dönen salınımı yürüme yönüne geri al
+      const par = fwd.clone().multiplyScalar(h.dot(fwd));
+      h.addScaledVector(par, P.k - 1); // adım uzatma
+      const T = H.clone().add(h); T.y += vy;
+      const pole = wpos(ll).addScaledVector(fwd, 0.4);
+      twoBoneIK(ul, ll, ft, T, pole);
+      ft.quaternion.copy(ft.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(fq));
+      ft.updateMatrixWorld(true);
+    }
+    this._warp = { kalca: +((P.hip * 180) / Math.PI).toFixed(1), gogus: +((P.chest * 180) / Math.PI).toFixed(1), adimUzatma: +P.k.toFixed(2) };
   }
   palmAxis(side) {
     const a = wpos(this.B(`${side}HandIndex1`)), b = wpos(this.B(`${side}HandPinky1`));

@@ -347,7 +347,9 @@ for (const sp of cfg.clips) {
   if (sp.upright) { c.src.upright = uprightFix(c, M.hierarchy); console.log(`${sp.key.padEnd(10)} dikleştirme: ortalama yan eğim ${c.src.upright}° giderildi`); }
   {
     const cy = chestYaw(c, M.hierarchy);
-    const sq = (sp.square ?? cfg.square) && !/turn_/.test(sp.key); // yerinde dönüş klipleri karelenmez
+    // karelenen: bekleme ve çömelik yürüyüş. Ayakta yürüyüş/koşuda yön oyunda düzeltilir (soldier.js lowerBodyWarp);
+    // yerinde dönüş klipleri karelenmez
+    const sq = (sp.square ?? cfg.square) && !/turn_/.test(sp.key) && (sp.idle || /^cwalk_/.test(sp.key));
     if (cy) console.log(`${sp.key.padEnd(10)} göğüs yönü ${((cy.yaw * 180) / Math.PI).toFixed(1)}°${sq ? ' → karelendi' : ''}`);
     if (sq && cy) c.src.square = squareChest(c, M.hierarchy);
   }

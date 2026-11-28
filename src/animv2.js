@@ -94,12 +94,13 @@ export class LocomotionV2 {
       if (!crouch && A_['jog_' + d]) {
         gw = pre === 'walk_' ? 1 - gRun3 - gJog : gRun3;
         const wj = pre === 'walk_' ? gJog * dw : 0; // ara tempo bir kez eklenir
-        if (wj > 0) { const nj = 'jog_' + d; stride += wj * M[nj].stride; sw += wj; tgt[nj] = (tgt[nj] || 0) + wj * mv; }
+        if (wj > 0) { const nj = 'jog_' + d; stride += wj * M[nj].stride * (M[nj].k || 1); sw += wj; tgt[nj] = (tgt[nj] || 0) + wj * mv; }
         gw = Math.max(0, gw);
       }
       const n = pre + d, w = gw * dw;
       if (!A_[n] || w <= 0) continue;
-      stride += w * M[n].stride; sw += w;
+      // adım uzatma (k): yavaş kayıtlar oyun hızında koşuşturmasın, adım uzar (ayak IK ile, soldier.js)
+      stride += w * (crouch ? M[n].stride : M[n].strideW || M[n].stride * (M[n].k || 1)); sw += w;
       tgt[n] = (tgt[n] || 0) + w * mv;
     }
     stride = sw > 0 ? stride / sw : 1.8;
@@ -181,7 +182,8 @@ export class LocomotionV2 {
       // klibin ilerleme yönü (askerin yerel uzayında; ileri -Z, +90 = sol)
       const dir = new THREE.Vector3(-Math.sin(ang), 0, -Math.cos(ang));
       for (const [k, a] of Object.entries(A_)) a.setEffectiveWeight(k === n ? 1 : 0);
-      const S = 48, pts = [];
+      const S = 48, pts = [], jts = [];
+      let hy = 0, cy = 0, ny = 0;
       for (let i = 0; i <= S; i++) {
         A_[n].time = (i / S) * m.dur;
         r.mixer.update(0);
@@ -189,6 +191,12 @@ export class LocomotionV2 {
         g.updateMatrixWorld(true);
         gInv.copy(g.matrixWorld).invert();
         pts.push([V().setFromMatrixPosition(LF.matrixWorld).applyMatrix4(gInv), V().setFromMatrixPosition(RF.matrixWorld).applyMatrix4(gInv)]);
+        jts.push([V().setFromMatrixPosition(r.B('LeftUpLeg').matrixWorld).applyMatrix4(gInv), V().setFromMatrixPosition(r.B('RightUpLeg').matrixWorld).applyMatrix4(gInv), V().setFromMatrixPosition(r.B('Hips').matrixWorld).applyMatrix4(gInv)]);
+        // kalça (uyluk hattı) ve göğüs (omuz hattı) yönü: ilerleme yönüne göre açı, + = sola
+        const P = (b) => V().setFromMatrixPosition(r.B(b).matrixWorld).applyMatrix4(gInv);
+        const fwdOf = (a, b) => { const l = P(b).sub(P(a)); l.y = 0; return new THREE.Vector3(0, 1, 0).cross(l).normalize(); };
+        const ang = (v) => Math.atan2(dir.clone().cross(v).y, dir.dot(v));
+        hy += ang(fwdOf('LeftUpLeg', 'RightUpLeg')); cy += ang(fwdOf('LeftArm', 'RightArm')); ny++;
       }
       let sum = 0, cnt = 0;
       for (const side of [0, 1]) {
@@ -205,10 +213,70 @@ export class LocomotionV2 {
         this.calib[n] = { kaynakAdim: +m.stride.toFixed(3), askerAdim: +(vFoot * m.dur).toFixed(3) };
         m.stride = vFoot * m.dur;
       }
+      // yön düzeltme verisi (soldier.js lowerBodyWarp): kaydın kalça/göğüs yan duruşu
+      m.hipYaw = ny ? hy / ny : 0; m.chestYaw = ny ? cy / ny : 0;
+      // adım uzatma: oyunun yürüyüş hızında (1,5 m/sn) doğal tempo ~1 çevrim/sn (saniyede ~2 adım).
+      // Adımı 1,45 m'den kısa yürüyüş kayıtları (ActorCore temkinli yürüyüş 1,08 m) en çok %30 uzatılır (daha fazlasında bacak uçta yetişemiyor, ayak kayıyordu).
+      m.k = n.startsWith('walk_') || n === 'Walk' ? Math.min(1.3, Math.max(1, 1.45 / m.stride)) : 1;
+      if (this.calib[n]) Object.assign(this.calib[n], { kalcaYon: +((m.hipYaw * 180) / Math.PI).toFixed(1), gogusYon: +((m.chestYaw * 180) / Math.PI).toFixed(1), adimUzatma: +m.k.toFixed(2) });
     }
+    // Uzatılmış adımın gerçek boyu: oyundaki düzeltme fonksiyonunun (rig.lowerBodyWarp) kendisi çalıştırılarak
+    // ölçülür. Tahmini "adım × k" ve elle kurulan model, IK'nın ayak yüksekliğini değiştirmesi yüzünden
+    // basış aralığını kaçırıyor, ayak ~0,15 m/sn kayıyordu.
+    const st0 = { stance: r.state.stance, ang: r.state.locoAng, w: this.w };
+    r.state.stance = 'ayakta';
+    for (const [n, m] of Object.entries(this.meta)) {
+      if (!(m.k > 1.001) || !this.calib[n] || !r.lowerBodyWarp) continue;
+      const angD = A_[n].getClip().userData?.ang || 0, ang = (angD * Math.PI) / 180;
+      const dir = new THREE.Vector3(-Math.sin(ang), 0, -Math.cos(ang));
+      r.state.locoAng = angD;
+      this.w = {}; for (const k in A_) this.w[k] = k === n ? 1 : 0;
+      for (const [k, a] of Object.entries(A_)) a.setEffectiveWeight(k === n ? 1 : 0);
+      const S = 60, pts = [];
+      for (let i = 0; i <= S; i++) {
+        A_[n].time = (i / S) * m.dur;
+        r.mixer.update(0);
+        root.position.set(0, 0, 0); root.rotation.set(0, 0, 0);
+        g.updateMatrixWorld(true);
+        r.lowerBodyWarp(this.warpParams()); // v2 henüz rig'e bağlı değil: parametreler doğrudan
+        g.updateMatrixWorld(true);
+        gInv.copy(g.matrixWorld).invert();
+        pts.push([V().setFromMatrixPosition(LF.matrixWorld).applyMatrix4(gInv), V().setFromMatrixPosition(RF.matrixWorld).applyMatrix4(gInv)]);
+      }
+      let s2 = 0, c2 = 0;
+      for (const side of [0, 1]) {
+        const mn = Math.min(...pts.map((q) => q[side].y));
+        for (let i = 1; i <= S; i++) {
+          if (pts[i - 1][side].y > mn + 0.017 || pts[i][side].y > mn + 0.017) continue;
+          s2 += -pts[i][side].clone().sub(pts[i - 1][side]).dot(dir) / (m.dur / S); c2++;
+        }
+      }
+      if (c2 >= 4) { m.strideW = (s2 / c2) * m.dur; this.calib[n].uzatilmisAdim = +m.strideW.toFixed(3); }
+    }
+    r.state.stance = st0.stance; r.state.locoAng = st0.ang; this.w = st0.w;
     for (const [k, a] of Object.entries(A_)) { a.setEffectiveWeight(saved[k].w); a.time = saved[k].t; }
     root.position.copy(prevPos); root.rotation.copy(prevRot);
     r.mixer.update(0);
+  }
+
+  /**
+   * Ayakta hareket için harmanlanmış yön düzeltme verisi: kalça ve göğüs açısı (ilerleme yönüne göre)
+   * ve adım uzatma katsayısı, oynayan kliplerin ağırlıklarıyla. Çömelikte ve beklemede uygulanmaz.
+   */
+  warpParams() {
+    const r = this.rig, s = r.state;
+    if (s.stance !== 'ayakta') return null;
+    let sum = 0, mw = 0, hy = 0, cy = 0, k = 0;
+    for (const n in this.w) sum += this.w[n];
+    if (sum <= 0) return null;
+    for (const [n, w0] of Object.entries(this.w)) {
+      const m = this.meta[n], w = w0 / sum;
+      if (!(w > 0) || !(m.speed > 0.05) || n.startsWith('cwalk_') || n.startsWith('turn_') || n.startsWith('cturn_')) continue;
+      mw += w; hy += w * (m.hipYaw || 0); cy += w * (m.chestYaw || 0); k += w * (m.k || 1);
+    }
+    if (mw < 0.01) return null;
+    const ang = (((s.locoAng || 0) % 360) * Math.PI) / 180;
+    return { mw, hip: hy, chest: cy, k: 1 + (k / mw - 1) * mw, ang };
   }
 
   /** En ağır 6 klip (teşhis için) */
