@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Rig } from './soldier.js';
+import { FPView, hideBodyArms } from './fpview.js';
 import { computeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
@@ -89,7 +90,7 @@ export class PlayMode {
     this.buildRig();
     this.prepareCourse();
     this.buildBVH();
-    this.engine.camera.near = this.view === 'fps' ? 0.05 : 0.1;
+    this.engine.camera.near = this.view === 'fps' ? this.fpNear() : 0.1;
     this.engine.camera.updateProjectionMatrix();
     this.bindInput();
     E.onFrame.push(this._tick);
@@ -109,6 +110,8 @@ export class PlayMode {
     E.afterRender.splice(E.afterRender.indexOf(this._after), 1);
     this.resetCourse();
     if (this.rig) E.scene.remove(this.rig.group);
+    this.fpv?.dispose();
+    this.fpv = null;
     E.scene.remove(this.fx);
     this.hud.remove();
     this.rpBar?.remove();
@@ -141,7 +144,7 @@ export class PlayMode {
     this.engine.scene.add(this.rig.group);
     this.rig.state.aim = false;
     this.rig.onEvent = (n, r) => this.rigEvent(n, r);
-    this.rig.setFirstPerson(this.view === 'fps');
+    this.applyFirstPerson(this.view === 'fps');
   }
 
   prepareCourse() {
@@ -536,6 +539,10 @@ export class PlayMode {
     E.controls.target.copy(cam.pivot);
     this.rig.setOptic(!(this.view === 'fps' && this.aimT > 0.55 && this.silah !== 'tabanca'));
     if (Math.abs(E.camera.fov - cam.fov) > 0.05) { E.camera.fov = cam.fov; E.camera.updateProjectionMatrix(); }
+    if (this.fpOn()) {
+      this.fpv.setOptic(!(this.aimT > 0.55));
+      this.fpv.update(E.camera, { dt, aimT: this.aimT, u: this.reloadU, empty: this.reloadEmpty, shots: this.shots, recoil: this.recoil, boltLocked: this.boltLocked, speed, sprint: st.sprint, yaw: this.camYaw, pitch: this.camPitch, crawl: st.crawl, onTrigger: now - this.lastShot < 0.7 });
+    }
 
     // kurallar
     if (running) this.checkRules();
@@ -559,7 +566,8 @@ export class PlayMode {
     const fl = Math.max(0, 1 - (now - this.lastShot) / 0.06);
     this.flashLight.intensity = fl * 12;
     this.flashSprite.material.opacity = fl;
-    if (fl > 0) { const m = this.rig.muzzle(); this.flashSprite.position.copy(m); this.flashLight.position.copy(m); this.flashSprite.material.rotation = Math.random() * 6; }
+    this.flashSprite.scale.setScalar(this.fpOn() ? 0.17 : 0.32);
+    if (fl > 0) { const m = (this.fpOn() ? this.fpv : this.rig).muzzle(); this.flashSprite.position.copy(m); this.flashLight.position.copy(m); this.flashSprite.material.rotation = Math.random() * 6; }
     for (const t of this.targets.values()) {
       if (t.falling && t.fall < 1) {
         t.fall = Math.min(1, t.fall + dt * 4);
@@ -643,7 +651,7 @@ export class PlayMode {
     if (this.colliders) this.collide(eye, 0.1, false);
     this._fpEye = this._fpEye && dt > 0 ? this._fpEye.lerp(eye, 1 - Math.exp(-dt * 18)) : eye.clone();
     const p = this._fpEye.clone(), dir = f.clone();
-    const si = r.sightInfo?.();
+    const si = this.fpOn() ? null : r.sightInfo?.();
     if (si && aimT > 0.001) { p.lerp(si.p, aimT); dir.lerp(si.f, aimT).normalize(); }
     return { p, look: p.clone().addScaledVector(dir, 20), pivot: p.clone(), fov: THREE.MathUtils.lerp(74, this.silah === 'tabanca' ? 56 : 44, aimT), roll: -lean * 0.12 };
   }
@@ -663,11 +671,22 @@ export class PlayMode {
     return c;
   }
 
+  /** 1. şahıs: baş gizlenir; tüfekte ayrı kol+tüfek katmanı (fpview.js) devreye girer */
+  applyFirstPerson(on) {
+    this.rig.setFirstPerson(on);
+    const use = on && this.silah !== 'tabanca';
+    if (use && !this.fpv) this.fpv = new FPView(this.engine.scene);
+    this.fpv?.setVisible(use);
+    hideBodyArms(this.rig, use && !!this.fpv?.ok);
+  }
+  fpOn() { return !!this.fpv?.ok && this.fpv.holder.visible; }
+  fpNear() { return this.silah !== 'tabanca' ? 0.025 : 0.05; }
+
   toggleView() {
     if (this.state === 'replay') return;
     this.view = this.view === 'fps' ? 'tps' : 'fps';
-    this.rig.setFirstPerson(this.view === 'fps');
-    this.engine.camera.near = this.view === 'fps' ? 0.05 : 0.1;
+    this.applyFirstPerson(this.view === 'fps');
+    this.engine.camera.near = this.view === 'fps' ? this.fpNear() : 0.1;
     this.engine.camera.updateProjectionMatrix();
     this._fpEye = null;
     this.say(this.view === 'fps' ? '1. ŞAHIS GÖRÜŞ' : '3. ŞAHIS GÖRÜŞ', '#ffffff', 0.9);
@@ -693,7 +712,7 @@ export class PlayMode {
 
   // ===================== kovan, şarjör, duman =====================
   ejectCasing(inherit = this.vel) {
-    const info = this.rig.ejectInfo();
+    const info = (this.fpOn() ? this.fpv : this.rig).ejectInfo();
     if (!info) return;
     const pistol = this.silah === 'tabanca';
     if (!this._casingGeo) {
@@ -728,7 +747,7 @@ export class PlayMode {
   }
 
   muzzleSmoke() {
-    const p = this.rig.muzzle();
+    const p = (this.fpOn() ? this.fpv : this.rig).muzzle();
     const f = V(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     for (let i = 0; i < 3; i++) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffTexture(), color: 0xd9d6cf, transparent: true, depthWrite: false, opacity: 0 }));
@@ -922,8 +941,8 @@ export class PlayMode {
     this.rpBar?.remove();
     this.rpBar = null;
     this.state = 'finished';
-    this.rig.setFirstPerson(this.view === 'fps');
-    this.engine.camera.near = this.view === 'fps' ? 0.05 : 0.1;
+    this.applyFirstPerson(this.view === 'fps');
+    this.engine.camera.near = this.view === 'fps' ? this.fpNear() : 0.1;
     this.engine.camera.updateProjectionMatrix();
     // parkuru koşunun bittiği hale getir
     this.seekReplay(this.rp.end + 1);
@@ -1104,8 +1123,8 @@ export class PlayMode {
     const cut = rp.curCam !== mode;
     rp.curCam = mode;
     if (cut) {
-      this.rig.setFirstPerson(mode === 'fps');
-      E.camera.near = mode === 'fps' ? 0.05 : 0.1;
+      this.applyFirstPerson(mode === 'fps');
+      E.camera.near = mode === 'fps' ? this.fpNear() : 0.1;
       E.camera.updateProjectionMatrix();
     }
     if (this.shake > 0) c.p.x += (Math.random() - 0.5) * 0.02 * this.shake;
@@ -1117,6 +1136,12 @@ export class PlayMode {
     rp.mode = mode;
     rp.ads = mode === 'fps' && s.aimT > 0.55 && this.silah !== 'tabanca' ? Math.min(1, (s.aimT - 0.55) / 0.3) : 0;
     this.rig.setOptic(!rp.ads);
+    if (this.fpOn()) {
+      if (s.rec > (rp.prevRec ?? 0) + 0.3) rp.fpShots = (rp.fpShots || 0) + 1;
+      rp.prevRec = s.rec;
+      this.fpv.setOptic(!rp.ads);
+      this.fpv.update(E.camera, { dt, aimT: s.aimT, u: s.rl, empty: s.re, shots: rp.fpShots || 0, recoil: s.rec, boltLocked: s.bl, speed: Math.abs(s.mvs), sprint: s.spr, yaw: s.cy, pitch: s.cp, crawl: s.cr, onTrigger: s.aim });
+    }
   }
 
   buildReplayBar() {
@@ -1459,7 +1484,14 @@ export class PlayMode {
     }
     // nişangah
     const adsFps = this.view === 'fps' && this.aimT > 0.55 && this.silah !== 'tabanca';
-    if (adsFps && this.state === 'run') this.drawRedDot(g, W, H, k, Math.min(1, (this.aimT - 0.55) / 0.3));
+    if (adsFps && this.state === 'run') {
+      // atışta nişangah gövdesi bir an sıçrar (1. şahıs geri tepme yaylarıyla aynı hareket)
+      const lk = this.fpOn() ? this.fpv.lensKick() : null;
+      g.save();
+      if (lk) { g.translate(W / 2 + lk.x * H, H / 2 + lk.y * H); g.scale(lk.s, lk.s); g.translate(-W / 2, -H / 2); }
+      this.drawRedDot(g, W, H, k, Math.min(1, (this.aimT - 0.55) / 0.3));
+      g.restore();
+    }
     if (this.state === 'run' && !adsFps && Math.abs(this.freeYaw || 0) < 0.05) {
       // nişangah ekran merkezinde sabit ve beyaz (kaymaz). Mermi askerin göz/namlu hattından gider
       // (arada engel varsa engele çarpar); kullanıcı isteğiyle çarpma noktasına ayrı uyarı işareti çizilmez.

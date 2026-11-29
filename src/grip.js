@@ -137,7 +137,8 @@ export function penetration(rig, side, W) {
 
 /**
  * Kavrayışı çöz. init: { point (avuç ortası hedefi), fingers (parmak yönü), palm (avucun baktığı yön) } silah uzayında.
- * opt: { curl: {Index: maxAçıDerece,...}, open: {Index: true} (bu parmak bükülmez, uzatılır) }
+ * opt: { curl: {Index: maxAçıDerece,...}, open: {Index: true} (bu parmak bükülmez, uzatılır),
+ *        thumbAim: başparmak ucunun gitmesi istenen nokta (silah uzayı; ör. el kundağının üstünde ileri) }
  * Dönüş: { wrist, q (silah uzayında el), fingers: [[kemik, yerelDönüş]] }
  */
 export function solveGrip(rig, side, W, init, opt = {}) {
@@ -223,7 +224,9 @@ export function solveGrip(rig, side, W, init, opt = {}) {
       const hq = rig.B(`${side}Hand`).getWorldQuaternion(new THREE.Quaternion());
       const a1 = H.Fl.clone().applyQuaternion(hq).multiplyScalar(side === 'Right' ? -1 : 1), a2 = rig.palmAxis(side).multiplyScalar(sg);
       let bestT = null;
-      for (let u = -30; u <= 40; u += 10) for (let v = -30; v <= 40; v += 10) {
+      const lim = opt.thumbAim ? 60 : 40;
+      for (let u = -lim; u <= lim; u += 10) for (let v = -lim; v <= lim; v += 10) {
+        if (!opt.thumbAim && (u < -30 || v < -30)) continue;
         b.quaternion.copy(base); rot(b, a1, u * DEG); rot(b, a2, v * DEG);
         fr = handFrame(rig, side);
         let pen = 0, tip = 0.05;
@@ -232,12 +235,20 @@ export function solveGrip(rig, side, W, init, opt = {}) {
           relPoints(groups[key], fr.pos, fr.qi, pts);
           for (const p of pts) { p.applyQuaternion(best.q).add(best.w); const d = signedDist(B, p); if (d < -0.001) pen += -d; if (key === 'Thumb3') tip = Math.min(tip, Math.abs(d)); }
         }
+        if (opt.thumbAim && groups.Thumb3) {
+          // başparmak ucu istenen noktaya: uç boğum köşelerinin ortalaması
+          relPoints(groups.Thumb3, fr.pos, fr.qi, pts);
+          const c = new THREE.Vector3();
+          for (const p of pts) c.add(p.applyQuaternion(best.q).add(best.w));
+          tip = c.divideScalar(pts.length || 1).distanceTo(opt.thumbAim);
+        }
         const sc = pen * 20 + tip + (Math.abs(u) + Math.abs(v)) * 0.0001;
         if (!bestT || sc < bestT.sc) bestT = { sc, u, v };
       }
       b.quaternion.copy(base); rot(b, a1, bestT.u * DEG); rot(b, a2, bestT.v * DEG);
       first = 2;
     }
+    if (f === 'Thumb' && opt.thumbAim) continue; // hedeflenen başparmak uzatılmış kalır
     for (let i = first; i <= 3; i++) {
       const b = bone(f, i);
       if (!b) continue;
