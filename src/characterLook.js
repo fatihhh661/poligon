@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
+import { camoTexture, CAMO_TILE } from './camo.js';
 
 /**
  * Karakter görünüm sistemi (yalnızca asker modeli; sahnedeki başka hiçbir malzemeye dokunmaz).
@@ -14,6 +15,23 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
  * Geliştirici geçişi: localStorage 'pp.karakterFX' = '0' eski görünüm (yeniden yükleyince).
  */
 export const CHAR_FX = (() => { try { return localStorage.getItem('pp.karakterFX') !== '0'; } catch { return true; } })();
+
+/**
+ * Üniforma tarzı (geliştirici geçişi): varsayılan koyu dijital kamuflajlı özel harekât görünümü;
+ * localStorage 'pp.uniforma' = 'eski' önceki görünüm (yeniden yükleyince). Orijinal doku dosyaları değişmez.
+ */
+export const NEW_STYLE = (() => { try { return localStorage.getItem('pp.uniforma') !== 'eski'; } catch { return true; } })();
+// yeni görünümde her yüzeyin rengi (sRGB) ve kumaş ayarları
+const STYLE = {
+  Kitel_1: { camo: true, rough: 0.97, rmin: 0.78, spec: 0.55, sheen: 0.3, sheenRough: 0.62, sheenColor: [0.09, 0.09, 0.095], detail: 'ripstop', dScale: 52, dStr: 0.34, nScale: 0.65 },
+  Pants_1: { camo: true, rough: 0.97, rmin: 0.78, spec: 0.55, sheen: 0.3, sheenRough: 0.62, sheenColor: [0.09, 0.09, 0.095], detail: 'ripstop', dScale: 52, dStr: 0.34, nScale: 0.65 },
+  Plate_1: { color: 0x323025, rough: 0.88, rmin: 0.66, sheen: 0.3, sheenRough: 0.5, sheenColor: [0.2, 0.19, 0.15], dStr: 0.7 },
+  Pouches_1: { color: 0x363328, rough: 0.88, rmin: 0.66, sheen: 0.3, sheenRough: 0.5, sheenColor: [0.2, 0.19, 0.15], dStr: 0.7 },
+  Gloves_1: { color: 0x554833, rough: 0.82, rmin: 0.62, sheen: 0.25, sheenRough: 0.55, sheenColor: [0.22, 0.19, 0.14] },
+  Boots_2: { color: 0x2c2723, rough: 0.78, rmin: 0.55, sheen: 0.12, sheenRough: 0.6, sheenColor: [0.12, 0.11, 0.1] },
+  Helmet1: { color: 0x26272a, rough: 0.9, rmin: 0.66, spec: 0.5, sheen: 0.0, sheenRough: 0.5, sheenColor: [0, 0, 0], dStr: 0.3 },
+  HeadMasked: { color: 0x2a2b30, keepSkin: true, rough: 0.92, rmin: 0.72, spec: 0.5, sheen: 0.55, sheenRough: 0.75, sheenColor: [0.12, 0.13, 0.16], dStr: 0.6 },
+};
 
 const HD = {};
 // RTX/BC7 destekli kartta dönüştürme birkaç saniye; GPU'suz test ortamında çok uzun sürebilir
@@ -118,6 +136,14 @@ const HEIGHT = {
   leather: (x, y) => 0.65 * Math.pow(fbm(x * 24, y * 24, 24, 4, 11), 1.4) + 0.35 * fbm(x * 96, y * 96, 96, 2, 13),
   // boya/kaplama tanesi
   grain: (x, y) => fbm(x * 64, y * 64, 64, 3, 17),
+  // ripstop: ~5 mm'de bir kalın takviye ipliği ızgarası, arasında bez ayağı dokuma
+  ripstop: (x, y) => {
+    const G = 6, line = (u) => { const f = u - Math.floor(u); const d = Math.min(f, 1 - f); return Math.max(0, 1 - d / 0.085); };
+    const grid = Math.max(line(x * G), line(y * G));
+    const T = 36, u = x * T, v = y * T, over = (Math.floor(u) + Math.floor(v)) & 1;
+    const weave = Math.sin(Math.PI * ((over ? u : v) % 1)) * (0.75 + 0.25 * Math.sin(Math.PI * ((over ? v : u) % 1)));
+    return 0.55 * grid + 0.32 * weave * (1 - grid) + 0.13 * fbm(x * 96, y * 96, 96, 2, 29);
+  },
   // ince kumaş lifi (ana haritadaki dokumanın üstüne çok hafif)
   fiber: (x, y) => 0.6 * fbm(x * 128, y * 8, 128, 2, 19) + 0.4 * fbm(x * 8, y * 128, 8, 2, 23),
 };
@@ -154,8 +180,10 @@ const matCache = new Map();
 export function characterMaterial(src) {
   if (!characterHDReady()) return null;
   if (matCache.has(src.name)) return matCache.get(src.name);
-  const S = SURFACES.find((s) => s.re.test(src.name));
-  const T = S && HD[S.key];
+  const S0 = SURFACES.find((s) => s.re.test(src.name));
+  const T = S0 && HD[S0.key];
+  const look = NEW_STYLE && S0 ? STYLE[S0.key] : null;
+  const S = look ? { ...S0, ...look, albedo: S0.albedo } : S0;
   if (!S || !T) return null;
   const m = new THREE.MeshPhysicalMaterial({
     name: src.name,
@@ -165,15 +193,17 @@ export function characterMaterial(src) {
     roughnessMap: T.orm || null,
     metalness: S.metal ? 1 : 0,
     metalnessMap: S.metal ? T.orm : null,
-    aoMap: T.orm || null,
+    // yeni görünüm: dokudaki pişirilmiş AO kullanılmaz (bozuk bölgeler siyah yama yapıyordu)
+    aoMap: look ? null : T.orm || null,
     aoMapIntensity: 0.85,
     sheen: S.sheen,
     sheenRoughness: S.sheenRough,
     envMapIntensity: 1.0,
   });
   m.color.setScalar(S.albedo);
+  if (look) m.specularIntensity = look.spec ?? 1; // mat boya ve kumaş: yansıma gücü düşük
   // kumaş parlaması rengi: kumaşın kendi tonu (beyaz parlama plastik gösterir)
-  m.sheenColor.setRGB(0.55, 0.56, 0.45);
+  if (look) m.sheenColor.setRGB(...look.sheenColor); else m.sheenColor.setRGB(0.55, 0.56, 0.45);
   // KTX2 normal haritası glTF kuralında (+Y); türev tabanlı tanjant çerçevesiyle y ters
   // ripstop ızgarası gerçekte ince; kaynak haritada abartılı olan yüzeylerde ölçeklenir
   m.normalScale.set(S.nScale ?? 1, -(S.nScale ?? 1));
@@ -185,19 +215,48 @@ export function characterMaterial(src) {
     uMicroShadow: { value: 0.45 },
     uHemi: { value: 0.5 },
   };
+  if (look) {
+    U.uCamo = { value: camoTexture() };
+    U.uCamoScale = { value: 1 / CAMO_TILE };
+    U.uSolid = { value: new THREE.Color(look.color ?? 0x000000) };
+    U.uTint = { value: new THREE.Color().setScalar(S.albedo) };
+    U.uRoughMin = { value: look.rmin ?? 0 };
+  }
   m.userData.charU = U;
-  m.customProgramCacheKey = () => 'charLook-' + (detail ? S.detail : 'none');
+  const variant = look ? (look.camo ? 'kamuflaj' : look.keepSkin ? 'yuz' : S.metal ? 'metal' : 'renk') : 'eski';
+  m.customProgramCacheKey = () => 'charLook2-' + (detail ? S.detail : 'none') + '-' + variant;
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, U);
+    if (look) {
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute vec3 aRest; attribute vec3 aRestN; attribute float aAo; varying vec3 vRest; varying vec3 vRestN; varying float vAo;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = aRest; vRestN = aRestN; vAo = aAo;');
+      // renk: tasarım tonu × dokunun ince ayrıntısı (dikiş, örgü, kenar). Dokunun kendi geniş renk lekeleri
+      // yerel ortalamaya bölünerek atılır.
+      const pick = look.camo ? 'camoAt()' : 'uSolid';
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vRest; varying vec3 vRestN; varying float vAo; uniform vec3 uSolid; uniform vec3 uTint; uniform float uCamoScale; uniform sampler2D uCamo;\nvec3 camoAt(){ vec3 an = abs( vRestN ); int ax = an.y > an.x && an.y > an.z ? 1 : ( an.x > an.z ? 0 : 2 ); vec3 pp = vRest * uCamoScale, gx = dFdx( pp ), gy = dFdy( pp ); vec2 uv = ax == 1 ? pp.xz : ( ax == 0 ? pp.zy : pp.xy ); vec2 du = ax == 1 ? gx.xz : ( ax == 0 ? gx.zy : gx.xy ); vec2 dv = ax == 1 ? gy.xz : ( ax == 0 ? gy.zy : gy.xy ); return textureGrad( uCamo, uv, du, dv ).rgb; }')
+        .replace('#include <map_fragment>', `
+{
+  vec3 tx = texture2D( map, vMapUv ).rgb;
+  const vec3 LW = vec3( 0.2126, 0.7152, 0.0722 );
+  float det = clamp( ( dot( tx, LW ) + 0.006 ) / ( dot( textureLod( map, vMapUv, 6.0 ).rgb, LW ) + 0.006 ), 0.72, 1.28 );
+  vec3 base = ${pick} * det;
+  ${look.keepSkin ? 'float skin = smoothstep( 1.18, 1.35, tx.r / max( tx.g, 0.001 ) ) * smoothstep( 0.05, 0.1, tx.r ); base = mix( base, tx * uTint, skin );' : ''}
+  ${S.metal ? 'float metalPx = smoothstep( 0.35, 0.65, texture2D( metalnessMap, vMetalnessMapUv ).b ); base = mix( base, tx * uTint, metalPx );' : ''}
+  diffuseColor.rgb = base;
+}`);
+    }
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-uniform sampler2D uDetail; uniform float uDetailScale; uniform float uDetailStr; uniform float uMicroShadow; uniform float uHemi;`)
+uniform sampler2D uDetail; uniform float uDetailScale; uniform float uDetailStr; uniform float uMicroShadow; uniform float uHemi;${look ? ' uniform float uRoughMin;' : ''}`)
       // sahnedeki yarım küre dolgu ışığı, HDR gökyüzünün verdiği ışığı ikinci kez ekliyor; karakterde yarıya
       .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace(
         'irradiance += getHemisphereLightIrradiance( hemisphereLights[ i ], geometryNormal );',
         'irradiance += uHemi * getHemisphereLightIrradiance( hemisphereLights[ i ], geometryNormal );'))
       // mikro-pürüzlülük: ince yapının çukurları biraz daha mat
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+${look ? 'roughnessFactor = max( roughnessFactor, uRoughMin ); // boyalı polimer ve kumaş plastik gibi parlamasın' : ''}
 #if defined( USE_NORMALMAP_TANGENTSPACE ) && ${detail ? 1 : 0}
   float dH = texture2D( uDetail, vNormalMapUv * uDetailScale ).a;
   roughnessFactor = clamp( roughnessFactor + ( 0.5 - dH ) * 0.08 * uDetailStr, 0.04, 1.0 );
@@ -206,6 +265,7 @@ uniform sampler2D uDetail; uniform float uDetailScale; uniform float uDetailStr;
       .replace('#include <normal_fragment_maps>', `
 #if defined( USE_NORMALMAP_TANGENTSPACE )
   vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
+  ${look ? 'if ( mapN.z < 0.35 ) mapN = vec3( 0.0, 0.0, 1.0 ); // haritadaki bozuk pikseller beyaz parçacık yapıyordu\n  mapN = normalize( mapN );' : ''}
   mapN.xy *= normalScale;
   #if ${detail ? 1 : 0}
     vec3 dN = texture2D( uDetail, vNormalMapUv * uDetailScale ).xyz * 2.0 - 1.0;
@@ -217,7 +277,22 @@ uniform sampler2D uDetail; uniform float uDetailScale; uniform float uDetailStr;
 #endif`)
       // mikro-gölge: pişirilmiş AO doğrudan güneş ışığını da kısmen keser (kıvrım, cep altı, kayış)
       // pişirilmiş AO: tam siyaha inmez (gölgeye de ışık sızar); dolaylı ışık + speküler örtme + mikro-gölge
-      .replace('#include <aomap_fragment>', `
+      .replace('#include <aomap_fragment>', look ? `
+{
+  // geometriden hesaplanan ortam gölgesi (charGeo.js): yelek altı, cep kenarı, kayış, birleşimler
+  float ambientOcclusion = mix( 1.0, vAo, 0.92 );
+  reflectedLight.indirectDiffuse *= ambientOcclusion;
+  #if defined( USE_SHEEN )
+    sheenSpecularIndirect *= ambientOcclusion;
+  #endif
+  #if defined( USE_ENVMAP ) && defined( STANDARD )
+    float dotNV = saturate( dot( geometryNormal, geometryViewDir ) );
+    reflectedLight.indirectSpecular *= computeSpecularOcclusion( dotNV, ambientOcclusion, material.roughness );
+  #endif
+  float microSh = mix( 1.0, clamp( ambientOcclusion * 1.4, 0.0, 1.0 ), 0.35 );
+  reflectedLight.directDiffuse *= microSh;
+  reflectedLight.directSpecular *= microSh;
+}` : `
 #ifdef USE_AOMAP
   float ambientOcclusion = ( max( texture2D( aoMap, vAoMapUv ).r, 0.22 ) - 1.0 ) * aoMapIntensity + 1.0;
   reflectedLight.indirectDiffuse *= ambientOcclusion;

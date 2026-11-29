@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
-import { loadCharacterTextures } from './characterLook.js';
+import { loadCharacterTextures, NEW_STYLE } from './characterLook.js';
+import { prepareCharacterGeometry } from './charGeo.js';
 import { openPak } from './animpak.js';
 
 /** Fotoğraf tabanlı (Poly Haven, CC0) dokular, gökyüzleri ve modeller. */
@@ -22,6 +23,9 @@ function tex(url, srgb = true) {
     }, undefined, rej);
   });
 }
+
+/** Karakterin önceden hesaplanmış ortam gölgesi; dosya yoksa açılışta hesaplanır. */
+const bakedAo = () => fetch('assets/models/mark-ao.bin').then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => b && new Uint8Array(b)).catch(() => null);
 
 export async function loadAssets(renderer, onProgress = () => {}) {
   aniso = Math.min(16, renderer.capabilities.getMaxAnisotropy());
@@ -73,6 +77,7 @@ export async function loadAssets(renderer, onProgress = () => {}) {
         for (const c of [...g.scene.children]) w.add(c);
         g.scene.add(w);
       }
+      if (k === 'mark' && NEW_STYLE) A.charGeo = prepareCharacterGeometry(g.scene, await bakedAo()); // kamuflaj konumu + ortam gölgesi
       A.models[k] = g.scene;
       A.anims[k] = g.animations;
     });
@@ -84,7 +89,7 @@ export async function loadAssets(renderer, onProgress = () => {}) {
     const g = await gl.loadAsync(which === 'orijinal' ? 'assets/models/mark.glb' : 'assets/models/mark-deri.glb');
     g.scene.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; if (o.material.map) o.material.map.anisotropy = aniso; } });
     const w = new THREE.Group(); w.name = 'yonDuzelt'; w.rotation.y = Math.PI; for (const c of [...g.scene.children]) w.add(c); g.scene.add(w);
-    A.models.mark = g.scene; A.deri = which === 'orijinal' ? 'orijinal' : 'duzeltilmis'; return A.deri;
+    if (NEW_STYLE) A.charGeo = prepareCharacterGeometry(g.scene, which === 'orijinal' ? null : await bakedAo()); A.models.mark = g.scene; A.deri = which === 'orijinal' ? 'orijinal' : 'duzeltilmis'; return A.deri;
   };
   A.ok = true;
   return A;

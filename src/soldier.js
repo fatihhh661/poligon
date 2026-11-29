@@ -3,6 +3,7 @@ import { clone as skClone } from 'three/addons/utils/SkeletonUtils.js';
 import { A } from './assets.js';
 import { LocomotionV2, CorrectiveBones, animSystemWanted } from './animv2.js';
 import { solveGrip, penetration } from './grip.js';
+import { NEW_STYLE } from './characterLook.js';
 import { characterMaterial } from './characterLook.js';
 
 // ----------------- yardımcılar -----------------
@@ -176,6 +177,12 @@ const MARK_COLORS = [
 const markMats = new Map();
 function markMaterial(src) {
   if (markMats.has(src.name)) return markMats.get(src.name);
+  // yeni görünüm: kehribar renkli taktik gözlük camı
+  if (NEW_STYLE && /Glus|Glass/i.test(src.name)) {
+    const gm = new THREE.MeshPhysicalMaterial({ name: src.name, color: 0x8a5a12, roughness: 0.08, metalness: 0.55, envMapIntensity: 1.3, clearcoat: 1, clearcoatRoughness: 0.05 });
+    markMats.set(src.name, gm);
+    return gm;
+  }
   // gerçekçi karakter malzemesi (characterLook.js); hazır değilse eski malzeme
   const hd = characterMaterial(src);
   if (hd) { markMats.set(src.name, hd); return hd; }
