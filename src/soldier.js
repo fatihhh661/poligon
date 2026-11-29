@@ -962,6 +962,99 @@ export class Rig {
     this._sbHave = true;
   }
 
+  /** v2 karışımında verilen kliplerin toplam ağırlığı (0..1) */
+  clipWeight(names) {
+    const w = this.v2?.w;
+    if (!w) return 0;
+    let sum = 0, part = 0;
+    for (const n in w) { sum += w[n]; if (names.includes(n)) part += w[n]; }
+    return sum > 1e-4 ? part / sum : 0;
+  }
+
+  /** Omuz hattı en çok ~5° eğik, sağ köprücük kemiği en az ~7° aşağı (rahat duruştaki gibi). Hedefe göre çalışır (üst üste birikmez). */
+  lowerRightShoulder(w) {
+    if (w < 0.01) return;
+    const B = this.B, g = this.group, rs = B('RightShoulder'), ra = B('RightArm'), la = B('LeftArm');
+    if (!rs || !ra || !la) return;
+    g.updateMatrixWorld(true);
+    // 1) gövdenin yana yatıklığı: fazlanın yarısı omurgadan alınır, baş yerinde kalır
+    const d = wpos(ra).sub(wpos(la));
+    const extra = Math.atan2(d.y, Math.hypot(d.x, d.z)) - 0.09;
+    if (extra > 0) {
+      const fwd = V(0, 1, 0).cross(V(d.x, 0, d.z).normalize()).normalize();
+      const a = extra * 0.5 * w;
+      for (const n of ['Spine', 'Spine1', 'Spine2']) rotWorld(B(n), fwd, a / 3);
+      rotWorld(B('Neck'), fwd, -a);
+      g.updateMatrixWorld(true);
+    }
+    // 2) sağ köprücük: yukarı kalkıksa yataya indirilir
+    const v = wpos(ra).sub(wpos(rs));
+    const el = Math.atan2(v.y, Math.hypot(v.x, v.z));
+    if (el > -0.12) rotWorld(rs, v.clone().cross(V(0, -1, 0)).normalize(), (el + 0.12) * w);
+    g.updateMatrixWorld(true);
+  }
+
+  /** Kafanın yatay bakış yönünü gövdenin baktığı yöne (yaw, sola +) çevirir. Hedefe göre çalışır. */
+  faceForward(w, yaw = 0) {
+    if (w < 0.01) return;
+    const f0 = this.headLocalForward();
+    if (!f0) return;
+    const B = this.B, g = this.group, head = B('Head'), neck = B('Neck');
+    g.updateMatrixWorld(true);
+    const f = f0.clone().applyQuaternion(head.getWorldQuaternion(new THREE.Quaternion()))
+      .applyQuaternion(g.getWorldQuaternion(new THREE.Quaternion()).invert());
+    let d = yaw - Math.atan2(-f.x, -f.z);
+    d = Math.atan2(Math.sin(d), Math.cos(d)) * w;
+    rotWorld(neck, V(0, 1, 0), d * 0.55);
+    rotWorld(head, V(0, 1, 0), d * 0.45);
+    g.updateMatrixWorld(true);
+  }
+
+  /** Kafa kemiğinin kendi uzayında "yüzün baktığı yön": bağlama pozundaki omuz hattı ve gövde ekseninden */
+  headLocalForward() {
+    if (this._headF !== undefined) return this._headF;
+    const head = this.B('Head');
+    let sk = null;
+    this.root.traverse((o) => { if (!sk && o.isSkinnedMesh && o.skeleton.bones.includes(head)) sk = o.skeleton; });
+    const bind = (n) => { const i = sk ? sk.bones.indexOf(this.B(n)) : -1; return i < 0 ? null : sk.boneInverses[i].clone().invert(); };
+    const H = bind('Head'), P = bind('Hips'), R = bind('RightArm'), L = bind('LeftArm');
+    if (!H || !P || !R || !L) return (this._headF = null);
+    const at = (m) => V().setFromMatrixPosition(m);
+    const fwd = at(H).sub(at(P)).normalize().cross(at(R).sub(at(L)).normalize()).normalize(); // yukarı × sağ
+    const q = new THREE.Quaternion();
+    H.decompose(V(), q, V());
+    return (this._headF = fwd.applyQuaternion(q.invert()));
+  }
+
+  /** Diz çökmede sağ diz kalçanın hemen dışında, kaval kemiği geriye düz (hafif içe). Yalnız yatay döndürür. */
+  tuckKneelLeg(w, dt) {
+    const B = this.B, g = this.group, ul = B('RightUpLeg'), ll = B('RightLeg'), ft = B('RightFoot');
+    if (!ul || !ll || !ft) return;
+    const local = (b) => g.worldToLocal(wpos(b));
+    // Yalnız bacak gerçekten diz çökmüş biçimdeyken uygulanır (diz önde-aşağıda, kaval geriye yatık);
+    // geçiş pozlarında yumuşakça devreye girer, yoksa ayak bir karede yer değiştiriyordu.
+    g.updateMatrixWorld(true);
+    const H = local(ul), K = local(ll), F = local(ft);
+    const want = w * w * smooth01((0.3 - K.y) / 0.18) * smooth01((F.z - K.z - 0.12) / 0.18) * smooth01((H.z - K.z - 0.05) / 0.1);
+    // düzeltme zamanla yumuşar: ayak bir karede yer değiştirmesin
+    const k = (this._tuck = dt > 0 ? THREE.MathUtils.lerp(this._tuck || 0, want, 1 - Math.exp(-dt * 6)) : want);
+    if (k < 0.01) return;
+    // kemiği, ucunun yanal konumu hedefe gelecek kadar dikey eksende çevirir (en çok ~43°; uyluk dönüşü kavalı da çevirdiği için kaval payı büyük)
+    const swing = (bone, tip, maxX) => {
+      g.updateMatrixWorld(true);
+      const d = local(tip).sub(local(bone));
+      const r = Math.hypot(d.x, d.z);
+      if (d.x <= maxX || r < 0.05) return;
+      const z = (d.z < 0 ? -1 : 1) * Math.sqrt(Math.max(0, r * r - maxX * maxX));
+      let a = Math.atan2(maxX, z) - Math.atan2(d.x, d.z);
+      a = Math.max(-0.75, Math.min(0.75, Math.atan2(Math.sin(a), Math.cos(a))));
+      rotWorld(bone, V(0, 1, 0), a * k);
+    };
+    swing(ul, ll, 0.055); // diz
+    swing(ll, ft, -0.03); // ayak bileği
+    g.updateMatrixWorld(true);
+  }
+
   /** Ayaklar zeminin altına girmez (v2 ve test C'nin tek bacak düzeltmesi) */
   groundContact() {
     const B = this.B, s = this.state, g = this.group;
@@ -1134,6 +1227,10 @@ export class Rig {
         if (fp.y < gy) { fp.y = gy; twoBoneIK(B(side + 'UpLeg'), B(side + 'Leg'), f, fp, L(sx * 0.12, 0.5, -1.3)); }
       }
     }
+    // diz çökmüş beklerken (yürümezken) sağ ayak geriye-dışa açılıyordu: bacak gövdeye toplanır
+    // kalkarken de kademeli bırakılır (bir karede kaldırılınca ayak sıçrıyordu)
+    if (this.v2 && (s.stance === 'diz' || (this._tuck > 0.01 && s.stance === 'ayakta'))) this.tuckKneelLeg(s.stance === 'diz' ? this.clipWeight(['cidle', 'cidle_aim']) : 0, dt);
+    else this._tuck = 0;
     this.stanceBlend(dt);
     // silah duruşu katmanı (ayakta ve çömelerek yürürken)
     if (this.mocap && !this.v2 && (s.stance === 'ayakta' || s.stance === 'diz')) { g.updateMatrixWorld(true); this.uprightTorso(dt); }
@@ -1173,6 +1270,12 @@ export class Rig {
       const d = Math.max(-0.6, Math.min(0.6, want - cur)) * Math.min(1, 0.15 + k);
       rotWorld(spine, up, d * 0.2); rotWorld(spine1, up, d * 0.35); rotWorld(spine2, up, d * 0.45);
       rotWorld(neck, up, -d * 0.6); rotWorld(head, up, -d * 0.4);
+    }
+    if (this.v2 && s.stance === 'ayakta') {
+      // hazır bekleyiş kaydında sağ omuz boyun kökünün üstüne kalkık: omuz hattı düzlenir
+      if (this.silah !== 'tabanca' && this.weapon) this.lowerRightShoulder(this.clipWeight(['Idle']));
+      // ileri yürüyüşte kafa (ve kask) ~26° sola dönük kalıyordu: bakış yönüne çevrilir
+      this.faceForward(this.clipWeight(['walk_f', 'walk_fl', 'walk_fr', 'jog_f', 'jog_fl', 'jog_fr']) * (1 - (s.sprint || 0)), tw);
     }
     // geri tepme: dipçik omza vurur, üst gövde bir an geri itilir
     const kick = recoilCurve(s.recoil);
