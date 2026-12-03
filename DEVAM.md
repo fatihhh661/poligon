@@ -17,6 +17,7 @@ Bu dosya, programı bugüne kadar geliştiren oturumun özetidir. Yeni oturum i�
 - **"Kod yazma, sadece sohbet"** dediğinde yalnızca konuş, kodu değiştirme.
 - Gerçek bir piyasa oyununun (PUBG, Bodycam vb.) birebir kopyası değil, o *kalitede* özgün bir program istiyor.
 - Değişikliklerden önce ve sonra ekran görüntüsü göstermek iyi karşılanıyor.
+- **Beceriler (skills):** kullanıcının eklediği beceriler (superpowers: brainstorming, writing-plans, executing-plans, systematic-debugging, test-driven-development, verification-before-completion, code review; frontend-design) gereken her yerde **sormadan** kullanılır. Örnek: yeni özellikten önce brainstorming, hatada systematic-debugging, "bitti" demeden önce verification-before-completion.
 
 ## Teknik yapı (özet; ayrıntı README.md'de)
 - **Electron 33** + **Three.js 0.170**. Kaynak `src/`, sayfa ve varlıklar `app/`, Electron ana süreci `electron/main.js`.
