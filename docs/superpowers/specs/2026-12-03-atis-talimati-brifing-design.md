@@ -1,6 +1,6 @@
 # Atış Talimatı ve Brifing Videosu — Tasarım
 
-Tarih: 03.12.2026 · Durum: kullanıcı onayı bekliyor
+Tarih: 03.12.2026 · Durum: kullanıcı kararları işlendi; uygulama için kullanıcının "başla" demesi bekleniyor
 
 ## 1. Amaç (neden)
 
@@ -70,7 +70,8 @@ talimat: [
   { id, tur: 'basla',   nokta: '<itemId>', not?: '' },
   { id, tur: 'hareket', nokta: '<itemId>', yuruyus: 'yuru' | 'kos' },
   { id, tur: 'durus',   durus: 'ayakta' | 'diz' | 'alcak' | 'yuzustu' },
-  { id, tur: 'atis',    hedefler: [{ hedef: '<itemId>', atim: 2 }, ...], not?: '' },
+  { id, tur: 'atis',    hedefler: [{ hedef: '<itemId>', atim: 2 }, ...], dostlar?: ['<itemId>'], not?: '' },
+  { id, tur: 'silah',   silah: 'tufek' | 'tabanca' | 'pompali' | 'diger' },   // silah değiştir
   { id, tur: 'sarjor' },
   { id, tur: 'bekle',   sure?: 3, not: 'Emniyete al' },
   { id, tur: 'bitis',   not?: '' },
@@ -94,10 +95,12 @@ ATIŞ TALİMATI                       [▶ Önizle] [🎬 Video] [📄 Kart]
  6  🏃 Koş → 2. Kutu (Pencereli Paravan)
  7  ◎ Atış — H3 ×3        ⚠ D1 dost — atma
  8  ■ Bitiş — Silahı emniyete al
- [+ Başla] [+ Hareket] [+ Duruş] [+ Atış] [+ Şarjör] [+ Bekle] [+ Bitiş]
+ [+ Başla] [+ Hareket] [+ Duruş] [+ Atış] [+ Şarjör] [+ Silah] [+ Bekle] [+ Bitiş]
 ```
 
 - **Tıklayarak seçim:** "+ Hareket" denince sahne seçim moduna geçer; bir atış noktasına tıklanır. "+ Atış" denince hedeflere tıklanır, her hedefin yanında fişek sayısı (varsayılan: hedefin kendi "Atım sayısı" ayarı) +/− ile ayarlanır.
+- **Dost/sivil uyarısı (kullanıcı kararı):** uyarı yalnızca o adımda gerçekten bir dost/sivil hedef varsa gösterilir; yoksa hiçbir uyarı yazılmaz (gereksiz "dost hedef yok" ya da genel uyarı yok). Eğitmen atış adımını kurarken ilgili dost hedeflere de tıklar (`dostlar`). Program, o atış noktasından görünen dost hedefleri öneri olarak vurgulayabilir ("bu noktadan D1 görünüyor, eklensin mi?"), ama kendiliğinden eklemez; son karar eğitmenindir.
+- **Silah değiştir (benim önerim, kullanıcı kabul etti):** "+ Silah" adımı tüfek → tabanca gibi geçişleri tanımlar. Listenin başındaki silah, parkur bilgisindeki silahtan (`bilgi.silah`) gelir; "Tabanca + Tüfek" seçiliyse tüfekle başlanır.
 - Adımlar sürükle-bırak ile sıralanır; tıklanınca sahnede ilgili nokta veya hedef vurgulanır, kamera oraya döner.
 - Adım ikonları mevcut ikon setinden (`src/icons.js`).
 - Sahnede talimat yolu çizilir: noktalar arasında numaralı oklar; atış adımında noktadan hedeflere ince çizgiler ve "×2" rozetleri. Panel açıkken görünür.
@@ -110,7 +113,7 @@ ATIŞ TALİMATI                       [▶ Önizle] [🎬 Video] [📄 Kart]
 - Dost/sivil hedef bir atış adımına eklenmiş (hata).
 - Atış adımı hedefleri mevcut emniyet açısı / çelik hedef asgari mesafe kontrollerine takılıyor (hata; mevcut kontroller o nokta için çalıştırılır).
 - "Başla" ya da "Bitiş" yok; silinmiş öğeye bağlı adım var (uyarı).
-- Şarjör kapasitesi aşımı: iki şarjör değiştirme arasında atılan fişek, şarjör kapasitesini (tüfek 30, tabanca 15; Oynama Modu'ndaki değerler) aşıyorsa uyarı.
+- Şarjör kapasitesi aşımı: iki şarjör değiştirme (ya da silah değiştirme) arasında atılan fişek, o anki silahın kapasitesini aşıyorsa uyarı. Kapasiteler: tüfek 30, tabanca 15 (Oynama Modu'ndaki değerler), pompalı 8. "Diğer" silahta kapasite parkur bilgisinde girilen değerden alınır; girilmemişse bu kontrol yapılmaz.
 
 ### 7.4 Brifing videosu
 
@@ -122,7 +125,8 @@ ATIŞ TALİMATI                       [▶ Önizle] [🎬 Video] [📄 Kart]
 3. **Her adım için:**
    - *Hareket:* kamera, bir önceki noktadan yeni noktaya giden yolu takip eder; yol oku çizilir; alt yazı "ADIM 2 — 1. KUTUYA KOŞ".
    - *Duruş:* kamera noktaya yaklaşır; "DİZ ÇÖK" yazısı ve duruş ikonu.
-   - *Atış:* kamera atıcı gözünden hedeflere döner; her hedef sırayla parlar, üstünde "×2" rozeti çıkar; yazı "H1'E 2 FİŞEK · H2'YE 2 FİŞEK". Dost hedef varsa kırmızı çerçeve ve "D1 DOST — ATMA".
+   - *Atış:* kamera atıcı gözünden hedeflere döner; her hedef sırayla parlar, üstünde "×2" rozeti çıkar; yazı "H1'E 2 FİŞEK · H2'YE 2 FİŞEK". O adımda işaretlenmiş dost/sivil hedef varsa kırmızı çerçeve ve "D1 DOST — ATMA"; yoksa hiçbir uyarı gösterilmez.
+   - *Silah:* ara kart "TABANCAYA GEÇ" (≈2 sn).
    - *Şarjör:* belirgin tam ekran ara kart "ŞARJÖR DEĞİŞTİR" (≈2 sn).
    - *Bekle / Bitiş:* yazı ve not.
 4. **Kapanış (≈6 sn):** özet kartı (tüm adımların numaralı listesi).
@@ -158,7 +162,8 @@ Bu, en büyük ve en riskli parçadır; diğer aşamalar bitip kullanıldıktan 
 - Üstte başlık: parkur adı, birlik, tarih, logo (mevcut ayarlardan).
 - Solda talimat yolu çizilmiş kuşbakışı plan (mevcut PNG çıktısı altyapısı).
 - Sağda numaralı adımlar ve toplamlar (atım, hedef, tahmini süre).
-- Altta uyarılar: dost hedefler, emniyet notları.
+- Dost uyarıları yalnızca ilgili adımın satırında (varsa).
+- Parkur bilgisindeki mevcut yazılı alanlar (başlangıç işareti, silah durumu, prosedür, notlar) silinmez; kartta ve videonun başlık/kapanış kartında gösterilir. Adım listesi bu alanların yerine geçmez, yanında durur (benim kararım).
 
 Electron'un `webContents.printToPDF` özelliğiyle, gizli bir sayfadan PDF üretilir. Yeni bir IPC (`save-pdf`), mevcut `save-png` örneğine göre eklenir.
 
@@ -189,6 +194,8 @@ Toplam: 1–4. aşamalar yaklaşık 3 çalışma oturumu, 5. aşama ayrıca. Her
 - Eski bir `.parkur` dosyası açılıyor, talimatsız çalışıyor; talimatlı dosya kaydedilip yeniden açılınca birebir aynı.
 - Örnek parkurda (`src/sample.js`) 8 adımlık talimat girilip video oluşturuluyor; her adımın yazısı en az 2,5 sn görünüyor (kare görüntüleriyle kanıt).
 - Doğrulama uyarıları her kural için tetikleniyor (dost hedefe atış, şarjör aşımı vb.).
+- Dost işaretli olmayan adımlarda videoda ve kartta hiçbir dost uyarısı çıkmıyor; işaretli adımda çıkıyor.
+- Silah değiştir adımından sonra şarjör kapasitesi yeni silaha göre hesaplanıyor.
 - Serbest kamerayla 20 sn kayıt alınıp MP4 açılıyor.
 - PDF tek sayfa, plan ve adımlar okunur.
 - Mevcut özellikler bozulmadı: editör, Oynama Modu, tekrar izleme, PNG, bakış açıları.
