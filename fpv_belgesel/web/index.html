@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gökyüzünün Haritası</title>
+<link rel="artifact-thumbnail" href="poster.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Cormorant+Garamond:ital,wght@0,500;1,500&display=swap" rel="stylesheet">
+<style>
+/* VOICE: quiet screening room for a short documentary
+   IDEA: an old map unrolled on a dark desk, the film playing on it
+   PICTURE: the video itself, large, framed like a parchment print
+   COLOUR and TYPE: walnut ground, parchment frame, oxblood accent; Cinzel + Cormorant
+   LAYOUT: modest title, film, then the chapter list */
+:root{color-scheme:dark;--bg:#1b120b;--paper:#e8d6ac;--ink:#f3e6c8;--red:#b0402c;--mute:#bfa98a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:radial-gradient(ellipse at 30% 0%,#3a2716 0%,var(--bg) 60%);color:var(--ink);font:17px/1.55 'Cormorant Garamond',Georgia,serif;min-height:100vh;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:clamp(18px,3vw,40px) max(4vw,14px) 48px}
+h1{font:700 clamp(26px,4.4vw,48px)/1.05 Cinzel,serif;margin:0 0 6px;text-wrap:balance}
+.sub{font-style:italic;color:var(--mute);margin:0 0 20px;font-size:19px}
+.frame{background:var(--paper);padding:clamp(6px,1vw,12px);border-radius:4px;box-shadow:0 30px 60px rgba(0,0,0,.6),inset 0 0 0 2px #4a3220}
+video{display:block;width:100%;aspect-ratio:16/9;background:#000}
+.msg{color:var(--mute);font-style:italic;margin:10px 2px 0;min-height:1.4em}
+ol{list-style:none;padding:0;margin:28px 0 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:4px 20px}
+li button{all:unset;cursor:pointer;display:flex;gap:12px;align-items:baseline;padding:10px 4px;min-height:44px;border-bottom:1px solid rgba(232,214,172,.18);width:100%}
+li button:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+.y{font:700 18px Cinzel,serif;color:var(--red);flex:none;width:4.6em}
+.t{font-size:17px}
+</style></head><body><main>
+<h1>Gökyüzünün Haritası</h1>
+<p class="sub">FPV’nin kısa tarihi · 1917–2024 · 1 dk 5 sn</p>
+<div class="frame"><video id="v" controls playsinline preload="metadata" poster="poster.jpg" src="belgesel.mp4"></video></div>
+<p class="msg" id="msg"></p>
+<ol id="ch"></ol>
+</main>
+<script>
+{
+const v=document.getElementById('v'),msg=document.getElementById('msg');
+const CH=[[0,'Prolog','Haritalar ve bir hayal'],[8.35,'1917','Archibald Low · Aerial Target'],[15.31,'1935','Queen Bee · “drone” adı'],[22.3,'2010','MultiWii · jiroskop ve LiPo'],[29.57,"2010'lar",'FPV gözlükleri'],[37.66,'2016','Dubai · Luke Bannister'],[44.89,'2024','Peregreen 2 · 480 km/sa'],[51.88,'Bugün','Sinema, kurtarma, bilim']];
+document.getElementById('ch').innerHTML=CH.map((c,i)=>`<li><button data-i="${i}"><span class="y">${c[1]}</span><span class="t">${c[2]}</span></button></li>`).join('');
+document.getElementById('ch').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;v.currentTime=CH[+b.dataset.i][0];v.play().catch(()=>{});});
+let tried=false;
+async function fallback(){
+  if(tried)return;tried=true;msg.textContent='Video yükleniyor…';
+  try{
+    const r=await fetch('belgesel.mp4');const total=+r.headers.get('Content-Length')||27808805;
+    const rd=r.body.getReader();const parts=[];let got=0;
+    for(;;){const {done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;msg.textContent=`Video yükleniyor… %${Math.min(100,Math.round(got/total*100))}`;}
+    v.src=URL.createObjectURL(new Blob(parts,{type:'video/mp4'}));msg.textContent='';
+  }catch(err){msg.textContent='Video bu görünümde açılamadı. Sohbetteki dosya kartından indirebilirsin.';}
+}
+v.addEventListener('error',fallback);
+}
+</script></body></html>
