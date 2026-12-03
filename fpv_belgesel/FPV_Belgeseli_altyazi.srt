@@ -1,0 +1,43 @@
+1
+00:00:01,400 --> 00:00:05,151
+Yüzyıllarca dünyayı haritalara çizdik.
+
+2
+00:00:05,101 --> 00:00:08,353
+Ama gökyüzü… hep bir hayaldi.
+
+3
+00:00:08,550 --> 00:00:15,362
+1917'de Archibald Low, radyoyla yönetilen ilk insansız uçağı havalandırdı.
+
+4
+00:00:15,510 --> 00:00:22,335
+1935'te hedef uçağı Queen Bee, yani Kraliçe Arı, onlara adını verdi: drone.
+
+5
+00:00:22,500 --> 00:00:29,618
+Yetmiş yıl sonra; oyun kumandalarının jiroskopları ve lityum piller, uçmayı herkese açtı.
+
+6
+00:00:29,770 --> 00:00:33,151
+Sonra pilotlar gözlüklerini taktı.
+
+7
+00:00:33,101 --> 00:00:37,654
+FPV, yani birinci şahıs görüş, böyle doğdu.
+
+8
+00:00:37,860 --> 00:00:44,927
+2016'da Dubai'de, on beş yaşındaki Luke Bannister, Dünya Drone Grand Prix'sini kazandı.
+
+9
+00:00:45,090 --> 00:00:51,915
+2024'te ise Peregreen 2, saatte 480 kilometreyle dünya rekoru kırdı.
+
+10
+00:00:52,080 --> 00:00:56,519
+Bugün sinemada, kurtarmada ve bilimde uçuyorlar.
+
+11
+00:00:56,469 --> 00:01:00,946
+Haritaların bittiği yerde… yeni bir gökyüzü başlıyor.
